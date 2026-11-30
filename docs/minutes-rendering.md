@@ -262,6 +262,11 @@ npm run build
 
 生成済み資産とlockfileもコミットする。同梱ライセンスは `THIRD-PARTY-NOTICES.txt` と `preview.js.LEGAL.txt`。
 
+- `THIRD-PARTY-NOTICES.txt`: `node_modules` の各パッケージのLICENSEを集める
+- 例外: 依存の配布物へ埋め込まれ、自前のLICENSEを持たないコードの許諾文は、`web/minutes/licenses/` に置いて `build.mjs` で足す
+    - 例: DOMPurifyが内包するregenerator-runtime。`preview.js.LEGAL.txt` にはURLしか残らないので、本文を置く
+    - 更新時: `preview.js.LEGAL.txt` の差分に新しい埋め込みの注記が出たら、本文がそろっているか確かめる
+
 ## 実行境界
 
 非永続のWebKitデータストアを使う。本文由来のHTMLに専用DOMPurifyを適用し、描画全体のDOMPurifyとCSPも重ねる。段落・見出し・表・リンク・画像・details/summaryなどの文書要素を許可する。文字色・背景色・文字サイズ・余白・枠線などのインラインCSSは許可リストで選別する。

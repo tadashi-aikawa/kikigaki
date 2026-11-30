@@ -25,4 +25,8 @@ async function licenses(dir) {
   }
 }
 await licenses('node_modules');
+// 依存の配布物へ埋め込まれ、node_modulesに自前のLICENSEを持たないコードの許諾文。
+// DOMPurifyはregenerator-runtime (Babelヘルパー) を内包し、注記はURLだけなので本文をここに置く。
+for (const [name, file] of [['babel-helpers (regenerator-runtime in dompurify)', 'licenses/babel-helpers-LICENSE']])
+  notices.push(`\n--- ${name}: ${file} ---\n${await readFile(file, 'utf8')}`);
 await writeFile(`${out}/THIRD-PARTY-NOTICES.txt`, notices.join('\n'));
