@@ -124,7 +124,7 @@ public enum UpdateQuitBlocker: Equatable, Sendable {
         case .inProgress:
             return "録音中のため \(appName) は終了しません。録音を終えてから \(appName) を終了し、コマンドを実行してください。"
         case .unsavedMeeting:
-            return "保存できていない書き起こしがあるため \(appName) は終了しません。保存してから \(appName) を終了し、コマンドを実行してください。"
+            return "保存できていない会議の記録があるため \(appName) は終了しません。保存してから \(appName) を終了し、コマンドを実行してください。"
         }
     }
 }

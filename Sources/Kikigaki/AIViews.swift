@@ -105,7 +105,6 @@ struct AIViewState {
     var canAsk = true
     var canOpenPane = true
     var canRecreate = false
-    var saveFailed = false
     var generation = 1
     /// 会議で使えるプロファイル。宛先ポップアップの並び
     var profiles: [(slot: Int, name: String)] = []

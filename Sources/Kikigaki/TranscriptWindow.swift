@@ -44,7 +44,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     /// 失敗した依頼を送り直す。元requestを渡し、送信文・宛先・親・作業許可を戻したシートを開く。
     var onResendAI: ((UUID) -> Void)?
     var onRecreateAI: (() -> Void)?
-    var onRetryAISave: (() -> Void)?
+    var onRetrySave: (() -> Void)?
     var aiRows: [String: any AITimelineRowView] = [:]
     private var microphoneRows: [UUID: MicrophoneSwitchRow] = [:]
     private var aiProgress: [UUID: AIProgress] = [:]
@@ -897,8 +897,9 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         }
         add("会話をコピー", #selector(copyPressed), enabled: snapshot.canCopy)
         menu.items.last?.toolTip = snapshot.handoffMessage
-        // AIの項目は使える時だけ出す。停止後などに押せない項目を並べて読み飛ばさせない。
-        let panes = snapshot.ai?.canOpenPane == true, saveFailed = snapshot.ai?.saveFailed == true
+        // AIの項目と保存の再試行は使える時だけ出す。停止後などに押せない項目を並べて読み飛ばさせない。
+        // 保存の再試行はAIの会議か否かを問わない。
+        let panes = snapshot.ai?.canOpenPane == true, saveFailed = snapshot.canRetrySave
         let recreate = snapshot.canSubmitAI && snapshot.ai?.canRecreate == true
         if panes || saveFailed || recreate { menu.addItem(.separator()) }
         if panes { add("ペインを開く", #selector(panePressed)) }
@@ -988,7 +989,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     @objc private func captureScreenPressed() { onCaptureScreen?() }
     @objc private func panePressed() { onOpenAIPane?() }
     @objc private func recreatePressed() { onRecreateAI?() }
-    @objc private func retrySavePressed() { onRetryAISave?() }
+    @objc private func retrySavePressed() { onRetrySave?() }
     @objc private func pausePressed() { onPauseResume?() }
     @objc private func openPressed() { onOpenMarkdown?() }
     @objc func filterPressed() {

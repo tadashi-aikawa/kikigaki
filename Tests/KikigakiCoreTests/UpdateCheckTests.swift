@@ -164,7 +164,7 @@ private struct NetworkDown: Error {}
         let content = UpdateAlertContent.forResult(available, target: target, isInstalledViaHomebrew: true, quitBlocker: .unsavedMeeting)
         #expect(content == UpdateAlertContent(
             title: "v1.3.0 が利用可能です",
-            message: lead + "保存できていない書き起こしがあるため KIKIGAKI は終了しません。保存してから KIKIGAKI を終了し、コマンドを実行してください。",
+            message: lead + "保存できていない会議の記録があるため KIKIGAKI は終了しません。保存してから KIKIGAKI を終了し、コマンドを実行してください。",
             style: .informational,
             primaryButton: .init(title: "コマンドをコピー", action: .copyCommand(command: command))))
     }
@@ -213,7 +213,7 @@ private struct NetworkDown: Error {}
             style: .informational, primaryButton: nil)))
         #expect(quit.afterCopy(blocker: .unsavedMeeting, target: target) == .notifyNotQuit(UpdateAlertContent(
             title: "KIKIGAKI は終了していません",
-            message: "保存できていない書き起こしがあるため KIKIGAKI は終了しません。保存してから KIKIGAKI を終了し、コマンドを実行してください。",
+            message: "保存できていない会議の記録があるため KIKIGAKI は終了しません。保存してから KIKIGAKI を終了し、コマンドを実行してください。",
             style: .informational, primaryButton: nil)))
     }
 

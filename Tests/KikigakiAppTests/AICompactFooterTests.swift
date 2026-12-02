@@ -58,19 +58,35 @@ extension AppKitTests {
         #expect(!quiet.items[0].isEnabled)
         state.utterances = [.init(speaker: 0, start: 0, end: 1, text: "本文")]
         state.markdownURL = URL(fileURLWithPath: "/tmp/kikigaki-menu.md")
-        state.ai?.canOpenPane = true; state.ai?.saveFailed = true; state.ai?.canRecreate = true
+        state.ai?.canOpenPane = true; state.canRetrySave = true; state.ai?.canRecreate = true
         window.apply(state)
         let menu = window.footerMenu()
         #expect(menu.items.map(\.title) == ["会話をコピー", "", "ペインを開く", "保存を再試行", "AIセッションを作り直す"])
         #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.isEnabled })
         var opened = false, retried = false
-        window.onOpenAIPane = { opened = true }; window.onRetryAISave = { retried = true }
+        window.onOpenAIPane = { opened = true }; window.onRetrySave = { retried = true }
         menu.performActionForItem(at: 2); menu.performActionForItem(at: 3)
         #expect(opened && retried)
-        state.state = .idle; state.ai?.canOpenPane = false; state.ai?.saveFailed = false
+        state.state = .idle; state.ai?.canOpenPane = false; state.canRetrySave = false
         window.apply(state)
         #expect(window.footerMenu().items.map(\.title) == ["会話をコピー"])
         #expect(window.footerMenu().items[0].isEnabled)
+    }
+
+    @Test func AIの無い会議でも保存に失敗したら保存を再試行を出す() {
+        _ = NSApplication.shared
+        let window = TranscriptWindowController()
+        var state = SessionSnapshot(ai: nil, state: .idle)
+        state.utterances = [.init(speaker: 0, start: 0, end: 1, text: "本文")]
+        state.markdownURL = URL(fileURLWithPath: "/tmp/kikigaki-menu.md")
+        state.canRetrySave = true
+        window.apply(state)
+        let menu = window.footerMenu()
+        #expect(menu.items.map(\.title) == ["会話をコピー", "", "保存を再試行"])
+        var retried = false
+        window.onRetrySave = { retried = true }
+        menu.performActionForItem(at: 2)
+        #expect(retried)
     }
 }
 }

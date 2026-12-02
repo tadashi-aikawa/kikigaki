@@ -33,6 +33,9 @@ struct SessionSnapshot {
     var markdownURL: URL?
     var message: String?
     var saved = false
+    /// 停止後の会議の保存に、本文か音量の記録で失敗しているか。「…」の「保存を再試行」を出す。
+    /// AIの会議と通常の会議で同じ条件にする。仕様は docs/transcript-window.md の「フッターの「…」メニュー」
+    var canRetrySave = false
     /// 録音中の途中保存の失敗。成功した途中保存はヘッダーに出さない。次の成功と停止で消す
     var interimSaveWarning: String?
     /// 画面の記録の取得不能と、保存の3回連続の失敗。次に1枚保存できたら保存の失敗だけ消す。仕様は docs/screen-capture.md

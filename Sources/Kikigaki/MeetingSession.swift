@@ -79,6 +79,8 @@ final class MeetingSession {
     private var startedAt = Date()
     /// 停止後に話者名を付け直して保存し直すために持つ
     private var archive: MeetingArchive?
+    /// 直前の保存で音量の記録だけ書けなかったか。本文の成否は `snapshot.saved`
+    private var levelsSaveFailed = false
     /// 録音中の途中保存。archiveは停止後の再保存の判定に使うので、録音中は作らずこちらで書く
     private var interimSave = InterimSave()
     private var interimSaveTask: Task<Void, Never>?
@@ -448,6 +450,7 @@ final class MeetingSession {
         speakerSegments = []
         handoff = HandoffHistory()
         archive = nil
+        levelsSaveFailed = false
         emit()
         var reservation: URL?
         do {
@@ -1329,6 +1332,7 @@ final class MeetingSession {
 
     private func emit() {
         snapshot.nextDiarizationEnabled = nextDiarizationEnabled
+        snapshot.canRetrySave = canRetrySave
         snapshot.canCaptureScreenNow = canCaptureScreenNow
         snapshot.screenControl = screenControl
         snapshot.screenIndicator = ScreenIndicator(target: screenControl == nil ? nil : screenTarget, paused: snapshot.state == .paused)
@@ -1382,7 +1386,6 @@ final class MeetingSession {
             state.canOpenPane = openablePanes.contains(slot)
             state.canRecreate = controller != nil && aiTasks[slot] == nil
                 && (aiWarning != nil || connections[slot] == .disconnected)
-            state.saveFailed = aiRecord?.saveWarning != nil
             state.generation = generations[slot] ?? 1
             state.profiles = meetingAIProfiles.map { ($0.slot, $0.name) }
             state.selectedSlot = slot
@@ -1405,20 +1408,44 @@ final class MeetingSession {
         onChange?(snapshot)
     }
 
-    /// 停止後の会議の保存に失敗し、書き起こしがメモリにだけ残っているか。
+    /// 停止後の会議の保存に失敗し、最新の会議の記録がメモリにだけ残っているか。
     /// 保存に失敗しても状態は待機中へ戻るので、終了すると失う。「アップデートを確認…」が終了させない条件
+    /// 音量の記録だけ書けなかった場合も含む。終了すると、書き直しに要るメモリ上の音量の記録を失う。
+    /// AIの記録が会議データを持っていれば記録の保存の警告で、持つ前はセッションの保存の結果で決める。
+    /// AIの記録は、返事を取り込んだ後の保存だけが失敗することがある。そのときセッションの保存の結果は成功のまま。
+    /// 停止後の初回のAI送信では、記録を作ってから会議データを渡すまでの間に失敗することがある
     var hasUnsavedMeeting: Bool {
-        snapshot.state == .idle && archive != nil && !snapshot.saved
+        guard snapshot.state == .idle, archive != nil else { return false }
+        if let aiRecord, aiRecord.archive != nil { return aiRecord.saveWarning != nil }
+        return !snapshot.saved || levelsSaveFailed
+    }
+
+    /// 「…」の「保存を再試行」を出すか。「アップデートを確認…」が終了させない未保存と同じ条件にする
+    private var canRetrySave: Bool { hasUnsavedMeeting }
+
+    /// 「保存を再試行」。会議の内容と設定は変えず、停止時と同じ保存をやり直す。
+    /// AIの記録が会議データを持っていれば登録簿ごと保存し直し、結果は `aiChanged` で受け取る。
+    /// 持つ前はセッションの保存を通し、メモリにある会議データを記録へ渡す
+    func retrySave() {
+        if aiRecord?.archive != nil { aiStore?.retrySaves(); return }
+        guard canRetrySave else { return }
+        save()
+        emit()
     }
 
     private func save() {
         guard var archive else { return }
         let result = aiStore?.save(&archive, for: handoff.meetingID) ?? archive.save()
         self.archive = archive
+        applySaveResult(result)
+    }
+
+    private func applySaveResult(_ result: MeetingArchive.SaveResult) {
         snapshot.utterances = result.utterances
         refreshAudioSnapshot()
         snapshot.message = result.message
         snapshot.saved = result.succeeded
+        levelsSaveFailed = !result.levelsSucceeded
         if !result.succeeded { log(result.message) }
     }
 
@@ -1434,7 +1461,6 @@ final class MeetingSession {
         emit()
     }
     func endAIDraft() { manualAISheetSlot = nil }
-    func retryAISaves() { aiStore?.retrySaves() }
 
     /// 進行中の自動送信を手動へ譲る。送信試行済みのrequestは取り消さず、既存の返事待ちに従う。
     private func yieldAutomatic(slot: Int) {
@@ -1586,6 +1612,8 @@ final class MeetingSession {
                 guard appendixRequest != nil || record.controller.canSend(slot: config.slot) else { throw AIHerdrError.notReady }
                 if snapshot.state == .idle, var archive, record.archive == nil {
                     let saved = aiStore.save(&archive, for: meetingID); self.archive = archive
+                    // 今の会議なら、結果をヘッダーと「保存を再試行」へ返す。送信が後で失敗しても表示を古いまま残さない
+                    if meetingID == handoff.meetingID { applySaveResult(saved) }
                     guard saved.succeeded else { throw AIError.unsafeFile }
                 }
                 let capture = try await AIConfirmationWait.capture(waitForFinalResults: !(transcriber?.hasFastResults ?? false), latest: {
@@ -1706,6 +1734,13 @@ final class MeetingSession {
         observeAIScheduleResults()
         if snapshot.state == .idle, let result = aiRecord?.saveResult {
             snapshot.saved = result.succeeded; snapshot.message = result.message
+            levelsSaveFailed = !result.levelsSucceeded
+        }
+        // 記録の側で保存し直した会議データを受け取る。`.levels.json` を書けたかもここに乗るので、
+        // 古いままだと次の改名や除外の変更で、書けたはずの音量の記録を再び書けなくなる
+        if snapshot.state == .idle, archive != nil, var updated = aiRecord?.archive {
+            if let names = aiRecord?.controller.conversation.speakerNames { updated.original.names = names }
+            archive = updated
         }
         emit()
     }
