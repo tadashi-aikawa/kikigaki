@@ -101,6 +101,34 @@ extension AppKitTests {
         #expect(sheet.options?.schedule?.prompt == list[0].initialPrompt)
     }
 
+    @Test func 閉じた宛先ボタンにも辞書を提案のバッジを話者を推定の後に出す() throws {
+        _ = NSApplication.shared
+        let root = try testDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "StartSheetSpeakerChipTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let longName = String(repeating: "会議の議事録", count: 20)
+        func sheet(identify: Bool, suggest: Bool) -> StartSheet {
+            let profile = ResolvedAIConfig(config: AIConfig(name: longName, command: "/bin/echo",
+                cwd: root.path, initialPrompt: "決定事項", autoStart: true, identifySpeakers: identify,
+                suggestReplacements: suggest), home: root, slot: 1)
+            return StartSheet(profiles: [profile], diarizationEnabled: true, exclusion: AudioExclusion(), defaults: defaults)
+        }
+        let both = sheet(identify: true, suggest: true), identifyOnly = sheet(identify: true, suggest: false)
+        let suggestOnly = sheet(identify: false, suggest: true)
+        defer { both.close(); identifyOnly.close(); suggestOnly.close() }
+        for popup in [both.destination, both.manualDestination] {
+            #expect(popup.chips == [SpeakerEstimationChip.text, SpeakerEstimationChip.replacementText])
+            #expect((popup.accessibilityValue() as? String)?.hasSuffix("話者名を推定 置換辞書を提案") == true)
+        }
+        #expect(suggestOnly.destination.chips == [SpeakerEstimationChip.replacementText])
+        #expect(!suggestOnly.destination.showsSpeakerEstimation && suggestOnly.destination.showsReplacementSuggestion)
+        #expect(both.window.frame.height == identifyOnly.window.frame.height)
+        // 長い宛先名でも2つ目のバッジを欠かさず描く。
+        #expect(try purplePixels(both.destination) > purplePixels(identifyOnly.destination) + 20)
+    }
+
     @Test func 札の有無で初期シート高が変わらず長い宛先名でも札を残す() throws {
         _ = NSApplication.shared
         let root = try testDirectory()

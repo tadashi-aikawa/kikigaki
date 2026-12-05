@@ -146,6 +146,97 @@ extension AppKitTests {
         #expect(footer.manualDestination.chipFrame == nil)
     }
 
+    /// 「辞書を提案」は「話者を推定」の後に並べ、狭いときは「辞書を提案」から省く。読み上げには残す。
+    @Test(arguments: [420, 600]) func 辞書の提案の宛先はフッターにバッジを並べ狭いと後ろから省く(width: Int) throws {
+        _ = NSApplication.shared
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "DestinationFooterTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = TranscriptWindowController(shouldReduceMotion: { true }, minutesDefaults: defaults, textDefaults: defaults)
+        let window = try #require(controller.window)
+        window.setFrameAutosaveName("")
+        window.setFrameOrigin(NSPoint(x: 20000, y: 20000)); window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let footer = controller.compactFooter
+        var state = try state(root, long: false, notices: false, manualWaiting: false)
+        state.automaticDestination?.identifySpeakers = true
+        state.automaticDestination?.suggestReplacements = true
+        state.manualDestination = .init(slot: 2, name: "迅雷", suggestReplacements: true)
+        controller.apply(state)
+        let size = controller.windowWillResize(window, to: NSSize(width: width, height: 600))
+        window.setFrame(NSRect(origin: window.frame.origin, size: size), display: false)
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let automatic = footer.automaticDestination, manual = footer.manualDestination
+        #expect(automatic.drawnChips == [SpeakerEstimationChip.text, SpeakerEstimationChip.replacementText])
+        #expect(manual.drawnChips == [SpeakerEstimationChip.replacementText])
+        for button in [automatic, manual] {
+            #expect(button.accessibilityLabel()?.contains("置換辞書を提案") == true)
+            let frames = button.chipFrames
+            #expect(frames.count == button.drawnChips.count)
+            for (left, right) in zip(frames, frames.dropFirst()) { #expect(left.maxX + 6 == right.minX) }
+            if let last = frames.last {
+                let statusX = button.bounds.width - 7 - (button.automatic ? 13 : 0) - button.statusWidth
+                #expect(last.maxX <= statusX && last.height == 14)
+            }
+            #expect(button.nameFrame.width >= AIFooterDestination.minimumNameWidth || button.drawnChips.isEmpty)
+        }
+        // 「辞書を提案」だけを省くときは「話者を推定」を残す。
+        if automatic.drawnChips.count == 1 { #expect(automatic.drawnChips == [SpeakerEstimationChip.text]) }
+        try capture(footer, name: "footer-\(width)-replacement-suggestion")
+        // 要返答・警告・議事録のアイコンが並ぶ狭い幅でも、状態の文字と重ねない。
+        var crowded = try self.state(root, long: true, notices: true, manualWaiting: true)
+        crowded.automaticDestination?.identifySpeakers = true
+        crowded.automaticDestination?.suggestReplacements = true
+        controller.apply(crowded)
+        footer.minutesNotice.isHidden = false
+        // 要返答・警告・議事録・画面の記録が並ぶ狭い幅では、「辞書」を足すと宛先ボタンが112ptを切るので「…」へ回す
+        footer.hasReplacementSuggestions = true
+        footer.screen.isHidden = false
+        content.layoutSubtreeIfNeeded(); content.layoutSubtreeIfNeeded()
+        for view in footer.arrangedSubviews where !view.isHidden {
+            #expect(view.frame.minX >= 0 && view.frame.maxX <= footer.bounds.width, "\(view) \(view.frame) \(footer.bounds)")
+        }
+        if width == 420 {
+            #expect(footer.replacements.isHidden && footer.showsReplacementsInMenu)
+            #expect(controller.footerMenu().items.last?.title.hasPrefix("辞書の提案") == true)
+        } else {
+            #expect(!footer.replacements.isHidden && !footer.showsReplacementsInMenu)
+            #expect(automatic.frame.width >= 112)
+            #expect(controller.footerMenu().items.contains { $0.title.hasPrefix("辞書の提案") } == false)
+        }
+        try capture(footer, name: "footer-\(width)-replacement-crowded")
+        footer.screen.isHidden = true
+        let statusX = automatic.bounds.width - 7 - 13 - automatic.statusWidth
+        if let last = automatic.chipFrames.last { #expect(last.maxX <= statusX) }
+        #expect(automatic.drawnChips.first.map { $0 == SpeakerEstimationChip.text } ?? true)
+        #expect(automatic.accessibilityLabel()?.contains("置換辞書を提案") == true)
+    }
+
+    /// 宛先名に36ptを残せる幅の境目で、描くバッジが2つ → 「話者を推定」だけ → 無し と減る。
+    @Test func フッターのバッジは36ptの境目で後ろから1つずつ省きツールチップに残す() {
+        _ = NSApplication.shared
+        let button = AIFooterDestination(automatic: false)
+        button.update(.init(slot: 1, name: "議事録", identifySpeakers: true, suggestReplacements: true),
+                      schedule: AIScheduleViewState(), waiting: false, preparing: false, now: Date())
+        let first = AIFooterDestination.chipWidth(SpeakerEstimationChip.text) + 6
+        let second = AIFooterDestination.chipWidth(SpeakerEstimationChip.replacementText) + 6
+        // 手動のボタンは状態の文字が無いとき、宛先名の欄が53ptから幅-7ptまで。
+        let base = 53 + 7 + AIFooterDestination.minimumNameWidth
+        func chips(at width: CGFloat) -> [String] {
+            button.setFrameSize(NSSize(width: width, height: 20))
+            return button.drawnChips
+        }
+        #expect(chips(at: base + first + second) == [SpeakerEstimationChip.text, SpeakerEstimationChip.replacementText])
+        #expect(chips(at: base + first + second - 1) == [SpeakerEstimationChip.text])
+        #expect(chips(at: base + first) == [SpeakerEstimationChip.text])
+        #expect(chips(at: base + first - 1) == [])
+        #expect(button.nameFrame.width >= AIFooterDestination.minimumNameWidth)
+        #expect(button.toolTip?.contains("話者を推定・辞書を提案") == true)
+        #expect(button.accessibilityLabel()?.contains("話者名を推定 置換辞書を提案") == true)
+    }
+
     @Test func 手動と自動の実行シートの宛先一覧に推定付きの札を添える() throws {
         _ = NSApplication.shared
         let picker = AIDestinationPicker()

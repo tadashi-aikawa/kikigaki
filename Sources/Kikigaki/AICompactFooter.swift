@@ -85,31 +85,47 @@ final class AIFooterDestination: HoverButton {
         filled ? Washi.red.withAlphaComponent(isEnabled ? 1 : 0.55) : Washi.paper.withAlphaComponent(0.6)
     }
     var statusWidth: CGFloat { (displayText as NSString).size(withAttributes: [.font: statusFont]).width }
-    /// 推定付きの宛先に添えるバッジ。ボタンの高さ20ptに収め、幅が足りないときは宛先名を先に省く。
-    var showsSpeakerEstimation: Bool { destination?.identifySpeakers == true }
-    static let chipSize = NSSize(width: SpeakerEstimationChip.size.width, height: 14)
-    /// バッジを入れても宛先名に残す幅。これを切るほど狭いボタンではバッジを省き、読み上げとツールチップに残す。
+    /// 宛先に添えるバッジ。「話者を推定」「辞書を提案」の順。ボタンの高さ20ptに収め、幅が足りないときは宛先名を先に省く。
+    var chips: [String] {
+        SpeakerEstimationChip.texts(identifySpeakers: destination?.identifySpeakers == true,
+                                    suggestReplacements: destination?.suggestReplacements == true)
+    }
+    var showsSpeakerEstimation: Bool { chips.contains(SpeakerEstimationChip.text) }
+    static let chipHeight: CGFloat = 14
+    static func chipWidth(_ text: String) -> CGFloat { SpeakerEstimationChip.size(text).width }
+    private var chipsWidth: CGFloat { drawnChips.map { Self.chipWidth($0) + 6 }.reduce(0, +) }
+    /// バッジを入れても宛先名に残す幅。これを切るほど狭いボタンではバッジを後ろから省き、読み上げとツールチップに残す。
     static let minimumNameWidth: CGFloat = 36
     private var nameStart: CGFloat { destination == nil ? 32 : 53 }
     private var nameEndWithoutChip: CGFloat {
         bounds.width - 7 - (automatic ? 13 : 0) - (displayText.isEmpty ? 0 : statusWidth + 6)
     }
-    /// 実際にバッジを描くか。通知のアイコンが並ぶ狭いウィンドウではボタンが細くなり、状態の文字と重なるため。
-    var drawsSpeakerEstimation: Bool {
-        showsSpeakerEstimation && nameEndWithoutChip - nameStart - Self.chipSize.width - 6 >= Self.minimumNameWidth
+    /// 実際に描くバッジ。通知のアイコンが並ぶ狭いウィンドウではボタンが細くなり、状態の文字と重なるため、後ろの「辞書を提案」から省く。
+    var drawnChips: [String] {
+        var chips = chips
+        while !chips.isEmpty,
+              nameEndWithoutChip - nameStart - chips.map({ Self.chipWidth($0) + 6 }).reduce(0, +) < Self.minimumNameWidth {
+            chips.removeLast()
+        }
+        return chips
     }
+    var drawsSpeakerEstimation: Bool { drawnChips.contains(SpeakerEstimationChip.text) }
     var nameFrame: NSRect {
-        let end = nameEndWithoutChip - (drawsSpeakerEstimation ? Self.chipSize.width + 6 : 0)
+        let end = nameEndWithoutChip - chipsWidth
         return NSRect(x: nameStart, y: bounds.midY - 7, width: max(0, end - nameStart), height: 15)
     }
-    /// 名前の直後。名前が省かれるときは欄の右端の直後
-    var chipFrame: NSRect? {
-        guard drawsSpeakerEstimation else { return nil }
+    /// 名前の直後から左詰めで並べる。名前が省かれるときは欄の右端の直後
+    var chipFrames: [NSRect] {
         let name = nameFrame
-        let width = min(name.width, ceil((destinationName as NSString).size(withAttributes: [.font: nameFont]).width))
-        return NSRect(x: name.minX + width + 6, y: bounds.midY - Self.chipSize.height / 2,
-                      width: Self.chipSize.width, height: Self.chipSize.height)
+        var x = name.minX + min(name.width, ceil((destinationName as NSString).size(withAttributes: [.font: nameFont]).width)) + 6
+        return drawnChips.map { text in
+            let frame = NSRect(x: x, y: bounds.midY - Self.chipHeight / 2, width: Self.chipWidth(text), height: Self.chipHeight)
+            x = frame.maxX + 6
+            return frame
+        }
     }
+    /// 先頭のバッジ
+    var chipFrame: NSRect? { chipFrames.first }
     init(automatic: Bool) {
         self.automatic = automatic
         super.init(frame: .zero)
@@ -123,7 +139,7 @@ final class AIFooterDestination: HoverButton {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { false }
     override var intrinsicContentSize: NSSize {
-        let chip = showsSpeakerEstimation ? Self.chipSize.width + 6 : 0
+        let chip = chips.map { Self.chipWidth($0) + 6 }.reduce(0, +)
         return NSSize(width: min(320 + chip, (destinationName as NSString).size(withAttributes: [.font: nameFont]).width + 110 + chip),
                       height: 20)
     }
@@ -142,12 +158,16 @@ final class AIFooterDestination: HoverButton {
             !automatic ? (isEnabled ? "クリックで手動実行" : "録音停止後は手動実行できません") :
             !schedule.active ? "クリックで自動実行を選択" :
             schedule.skipReason ?? (schedule.nextFire == nil ? "最終送信を待っています" : "自動実行を待っています")
+        // 狭いときに省いたバッジも、ツールチップで確かめられるように残す。
+        let chipText = chips.isEmpty ? nil : chips.joined(separator: "・")
         let tooltip = automatic
             ? [status, schedule.active ? item.map { $0.name + "へ" } ?? schedule.destination.map { $0 + "へ" } : nil,
+               schedule.active && item != nil ? chipText : nil,
                waiting ? schedule.skipReason : nil].compactMap { $0 }.joined(separator: " · ")
-            : ["手動: " + destinationName, status].joined(separator: " · ")
+            : ["手動: " + destinationName, chipText, status].compactMap { $0 }.joined(separator: " · ")
         if toolTip != tooltip { toolTip = tooltip }
-        setAccessibilityLabel((automatic ? "自動、" : "手動、") + destinationName + (showsSpeakerEstimation ? " 話者名を推定" : "") + "、" + tooltip)
+        setAccessibilityLabel((automatic ? "自動、" : "手動、") + destinationName + SpeakerEstimationChip.spoken(
+            identifySpeakers: item?.identifySpeakers == true, suggestReplacements: item?.suggestReplacements == true) + "、" + tooltip)
         if previousDestination != destination || previousStatusWidth != statusWidth { invalidateIntrinsicContentSize() }
         needsDisplay = true
     }
@@ -174,8 +194,8 @@ final class AIFooterDestination: HoverButton {
             .font: nameFont, .foregroundColor: destination == nil && !filled ? Washi.muted : foreground,
             .paragraphStyle: paragraph])
         // 朱の塗りのボタンでは、バッジの文字と輪郭を白にする。無効時は薄墨。
-        if let chipFrame {
-            SpeakerEstimationChip.draw(in: chipFrame, color: !isEnabled ? Washi.muted : filled ? .white : nil)
+        for (text, frame) in zip(drawnChips, chipFrames) {
+            SpeakerEstimationChip.draw(in: frame, color: !isEnabled ? Washi.muted : filled ? .white : nil, text: text)
         }
         let statusX = bounds.width - 7 - (automatic ? 13 : 0) - statusWidth
         (displayText as NSString).draw(at: NSPoint(x: statusX, y: bounds.midY - 6),
@@ -232,6 +252,14 @@ final class AICompactFooter: NSStackView {
     private let rule = NSView()
     let confirmation = AIFooterCount()
     let warning = AIFooterButton(symbol: "exclamationmark.triangle", label: "警告")
+    /// 表示中の会議の置換辞書の提案の一覧を開く。提案が1件でもあれば出す。
+    /// 却下も登録もしない提案がふつうなので、未決の件数で急かさず、薄墨で総数だけを出す
+    let replacements = AIFooterButton(symbol: "character.book.closed", label: "辞書の提案")
+    var onShowReplacements: (() -> Void)?
+    /// 表示中の会議に提案があるか。ボタンを出すかは幅も見て `layout` で決める
+    var hasReplacementSuggestions = false { didSet { if oldValue != hasReplacementSuggestions { needsLayout = true } } }
+    /// 宛先ボタンの最小幅112ptを切るほど狭いときは「辞書」を出さず、「…」のメニューから一覧を開く
+    var showsReplacementsInMenu: Bool { hasReplacementSuggestions && replacements.isHidden }
     let more = AIFooterButton(symbol: "ellipsis", label: "その他の操作")
     let pin = AIFooterButton(symbol: "pin", label: "最前面に固定")
     /// 画面の記録の状態と対象。ピンの隣に置き、録音中と一時停止中だけ出す。
@@ -269,7 +297,10 @@ final class AICompactFooter: NSStackView {
         manualRow.widthAnchor.constraint(equalTo: destinations.widthAnchor).isActive = true
         destinations.setContentHuggingPriority(.init(200), for: .horizontal)
         destinations.setContentCompressionResistancePriority(.init(200), for: .horizontal)
-        for view in [destinations, rule, confirmation, warning, spacer, minutesNotice, screen, pin, more] { addArrangedSubview(view) }
+        replacements.isHidden = true
+        replacements.tint = Washi.muted
+        replacements.callback = { [weak self] in self?.onShowReplacements?() }
+        for view in [destinations, rule, confirmation, warning, replacements, spacer, minutesNotice, screen, pin, more] { addArrangedSubview(view) }
         pin.tint = Washi.muted
         pin.setAccessibilityValue("OFF")
         pin.callback = { [weak self] in self?.togglePin() }
@@ -311,6 +342,15 @@ final class AICompactFooter: NSStackView {
         confirmation.callback = { [weak self] in
             if let first = matching.first { self?.onSelect?(AIBadgeKind.confirmation.rowID(first)) }
         }
+        let suggestions = state.ai?.conversation?.visibleReplacementSuggestions.count ?? 0
+        hasReplacementSuggestions = suggestions > 0
+        let replacementsLabel = "辞書 \(suggestions)"
+        if replacements.visibleLabel != replacementsLabel {
+            replacements.visibleLabel = replacementsLabel
+            replacements.toolTip = "辞書の提案 \(suggestions)件を一覧で見る"
+            replacements.setAccessibilityLabel("辞書の提案 \(suggestions)件、一覧を開く")
+            replacements.needsDisplay = true
+        }
         let failures = questions.filter { $0.state == .failed || $0.state == .deliveryUnknown }
         let warnings = [state.ai?.warning, state.aiSchedule.warning, state.aiRecoveryWarning,
                         state.handoffFailed ? state.handoffMessage : nil].compactMap { $0 }.filter { !$0.isEmpty }
@@ -322,6 +362,7 @@ final class AICompactFooter: NSStackView {
         if warning.toolTip != warningText { warning.toolTip = warningText }
         warning.setAccessibilityValue(warningText)
         warning.isHidden = warningText.isEmpty
+        updateReplacementsVisibility()
         warning.callback = { [weak self] in
             if let first = failures.first {
                 self?.onSelect?((first.state == .deliveryUnknown ? AIBadgeKind.unknown : .failed).rowID(first))
@@ -335,6 +376,21 @@ final class AICompactFooter: NSStackView {
         }
         refresh(now: now)
         updateVisibility()
+    }
+    override func layout() {
+        updateReplacementsVisibility()
+        super.layout()
+    }
+    /// 「辞書」を足しても宛先ボタンに112ptを残せるときだけ出す。
+    /// 要返答・警告・議事録・画面の記録が並ぶ狭いウィンドウで、宛先ボタンを押し潰さないため
+    /// 宛先の欄の最小幅は、手動の行の宛先ボタン112ptに ▶ と間隔を足した幅
+    private func updateReplacementsVisibility() {
+        let others = arrangedSubviews.filter { !$0.isHidden && $0 !== replacements && $0 !== destinations && $0 !== spacer }
+        let destinationsWidth = 112 + manualSend.fittingSize.width + manualRow.spacing
+        let required = edgeInsets.left + edgeInsets.right + destinationsWidth + replacements.fittingSize.width
+            + others.map(\.fittingSize.width).reduce(0, +) + spacing * CGFloat(others.count + 1)
+        let show = hasReplacementSuggestions && !destinations.isHidden && bounds.width >= required
+        if replacements.isHidden == show { replacements.isHidden = !show }
     }
     private var displayed: Bool {
         if isHiddenOrHasHiddenAncestor { return false }

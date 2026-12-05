@@ -92,6 +92,8 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     let filterButton = HoverButton()
     let filterBar = TranscriptFilterBar()
     var filterPopover: TranscriptFilterPopover?
+    /// フッターの「辞書」から開く提案の一覧。開いている間は会議の更新に追従する
+    var replacementPopover: AIReplacementPopover?
     // ここから下は TranscriptWindowSearch.swift の検索も読む。extension には保存プロパティを
     // 置けないため、検索の状態もこの本体で持つ
     let scrollView = NSScrollView()
@@ -294,6 +296,11 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
             for speaker in value.speakers { _ = avatars.image(for: speaker.avatar) }
         }
         compactFooter.update(value, reduceMotion: shouldReduceMotion())
+        if previous.ai?.conversation?.meetingID != value.ai?.conversation?.meetingID {
+            replacementPopover?.close(); replacementPopover = nil
+        } else if replacementPopover?.isShown == true {
+            updateReplacementList()
+        }
         // 音声ファイルの会議は当日とは限らないので、保存後は日付を添える。
         // 書き起こし中は状態の札が位置と長さで伸びるので添えない。添えると狭い幅で札が押し縮められた。
         let date = value.state == .idle ? value.audioFile.map { _ in AudioFile.datePrefix(value.timeline.startedAt) } ?? "" : ""
@@ -756,6 +763,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         compactFooter.manualDestination.callback = { [weak self] in self?.askPressed() }
         compactFooter.manualSend.callback = { [weak self] in self?.onSendManualDraft?() }
         compactFooter.more.callback = { [weak self] in self?.showFooterMenu() }
+        compactFooter.onShowReplacements = { [weak self] in self?.showReplacementList() }
         compactFooter.screen.callback = { [weak self] in self?.showScreenMenu() }
         compactFooter.minutesNotice.target = self; compactFooter.minutesNotice.action = #selector(toggleMinutes)
         let footer = compactFooter
@@ -918,8 +926,15 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         if panes { add("ペインを開く", #selector(panePressed)) }
         if saveFailed { add("保存を再試行", #selector(retrySavePressed)) }
         if recreate { add("AIセッションを作り直す", #selector(recreatePressed)) }
+        // 狭くてフッターに「辞書」を出せないときだけ、同じ一覧をここから開く
+        if compactFooter.showsReplacementsInMenu {
+            let count = snapshot.ai?.conversation?.visibleReplacementSuggestions.count ?? 0
+            menu.addItem(.separator())
+            add("辞書の提案 \(count)件…", #selector(replacementsPressed))
+        }
         return menu
     }
+    @objc private func replacementsPressed() { showReplacementList() }
     private func showFooterMenu() {
         let menu = footerMenu()
         compactFooter.more.popUpMenu(menu, at: footerMenuPosition(menu))
@@ -1005,6 +1020,24 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     @objc private func retrySavePressed() { onRetrySave?() }
     @objc private func pausePressed() { onPauseResume?() }
     @objc private func openPressed() { onOpenMarkdown?() }
+    /// フッターの「辞書」。もう一度押すと閉じる
+    func showReplacementList() {
+        if let popover = replacementPopover, popover.isShown { popover.close(); return }
+        let popover = AIReplacementPopover()
+        popover.onDecide = { [weak self] eventID, decision in self?.onDecideReplacement?(eventID, decision) }
+        popover.onSelect = { [weak self] id in self?.compactFooter.onSelect?(id) }
+        replacementPopover = popover
+        updateReplacementList()
+        let button = compactFooter.replacements.isHidden ? compactFooter.more : compactFooter.replacements
+        popover.present(relativeTo: button.bounds, of: button)
+    }
+    func updateReplacementList() {
+        guard let popover = replacementPopover else { return }
+        let suggestions = snapshot.ai?.conversation?.visibleReplacementSuggestions ?? []
+        // 別の会議を開いた・提案の無い会議になったときは閉じる
+        guard !suggestions.isEmpty else { popover.close(); replacementPopover = nil; return }
+        popover.update(suggestions, editable: snapshot.ai?.readOnly != true)
+    }
     @objc func filterPressed() {
         if let popover = filterPopover, popover.isShown { popover.close(); return }
         renamePopover?.close(); speakerSettingsPopover?.close()

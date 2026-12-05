@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import KikigakiCore
@@ -162,6 +163,93 @@ extension AppKitTests {
         #expect(list.height() == 72)
         list.update([], editable: true)
         #expect(list.height() == 0 && list.isEmpty)
+    }
+
+    @Test func フッターの辞書から会議の提案の一覧を開き返事の行へ移り決められる() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "ReplacementSuggestionAppTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = session(root)
+        let controller = TranscriptWindowController(shouldReduceMotion: { true }, minutesDefaults: defaults, textDefaults: defaults)
+        let window = try #require(controller.window)
+        window.setFrameAutosaveName("")
+        window.setFrameOrigin(NSPoint(x: 20000, y: 20000)); window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let footer = controller.compactFooter
+        let request = try await submit(session)
+        controller.apply(session.snapshot)
+        // 提案が無い間は出さない
+        #expect(footer.replacements.isHidden)
+        try suggest(session, request, misheard: "ハッシュアップ", correct: "ハッシュマップ")
+        try suggest(session, request, misheard: "時期リリース", correct: "次期リリース")
+        controller.apply(session.snapshot)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(!footer.replacements.isHidden)
+        #expect(footer.replacements.visibleLabel == "辞書 2")
+        #expect(footer.replacements.tint == Washi.muted)
+        #expect(footer.replacements.accessibilityLabel() == "辞書の提案 2件、一覧を開く")
+
+        var decided: [String] = [], selected: [String] = []
+        controller.onDecideReplacement = { decided.append("\($0) \($1.rawValue)") }
+        footer.onSelect = { selected.append($0) }
+        footer.replacements.callback?()
+        let popover = try #require(controller.replacementPopover)
+        #expect(popover.isShown)
+        #expect(popover.list.headingText == "辞書の提案 2件")
+        // 長い語で末尾が省かれても、ツールチップで正しい語まで確かめられる
+        let pairs = popover.list.subviews.compactMap { $0 as? NSTextField }.compactMap(\.toolTip)
+        #expect(pairs.contains { $0.hasPrefix("ハッシュアップ → ハッシュマップ\n") })
+        #expect(popover.list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][却下]", "時期リリース → 次期リリース [登録][却下]"])
+        if let output = ProcessInfo.processInfo.environment["KIKIGAKI_STATE_CAPTURE"] {
+            for (name, view) in [("replacement-popover", popover.list.superview?.superview?.superview),
+                                 ("replacement-footer", footer as NSView?)] {
+                guard let view, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try bitmap.representation(using: NSBitmapImageRep.FileType.png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: output).appendingPathComponent(name + ".png"))
+            }
+        }
+        popover.list.subviews.compactMap { $0 as? AIActionButton }.first { !$0.isHidden && $0.title == "登録" }?.callback?()
+        #expect(decided == ["\(id(request)) registered"])
+
+        // 決めると開いたまま一覧が追従する
+        try session.decideReplacement(id(request), .rejected)
+        controller.apply(session.snapshot)
+        #expect(popover.list.displayedLines.first == "ハッシュアップ → ハッシュマップ · 却下")
+        // 行のクリックで、提案が付いた返事の行へ移って閉じる
+        popover.list.select(1)
+        #expect(selected == [request.id.uuidString + "/reply"])
+        #expect(!popover.isShown)
+
+        // 読み取り専用の会議では決定だけを出す
+        var readOnly = session.snapshot
+        readOnly.ai?.readOnly = true
+        controller.apply(readOnly)
+        footer.replacements.callback?()
+        #expect(controller.replacementPopover?.list.displayedLines.last == "時期リリース → 次期リリース · この会議だけ")
+        // 開いている間にもう一度クリックすると閉じる
+        footer.replacements.callback?()
+        #expect(controller.replacementPopover?.isShown == false)
+        // 要返答・警告・議事録が並ぶ420ptでは、手動の行に137ptを残せないので「…」から開く
+        let narrow = controller.windowWillResize(window, to: NSSize(width: 420, height: 600))
+        window.setFrame(NSRect(origin: window.frame.origin, size: narrow), display: false)
+        footer.confirmation.isHidden = false; footer.warning.isHidden = false; footer.minutesNotice.isHidden = false
+        window.contentView?.layoutSubtreeIfNeeded(); window.contentView?.layoutSubtreeIfNeeded()
+        #expect(footer.replacements.isHidden && footer.showsReplacementsInMenu)
+        #expect(footer.manualDestination.frame.width >= 112)
+        let item = try #require(controller.footerMenu().items.last)
+        #expect(item.title == "辞書の提案 2件…")
+        #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+        #expect(controller.replacementPopover?.isShown == true)
+        #expect(controller.replacementPopover?.list.displayedLines.count == 2)
+        controller.replacementPopover?.close()
+        // 別の会議へ切り替えると閉じ、提案の無い会議では「辞書」を出さない
+        footer.replacements.callback?()
+        #expect(controller.replacementPopover?.isShown == true)
+        controller.apply(SessionSnapshot())
+        #expect(controller.replacementPopover == nil)
+        #expect(footer.replacements.isHidden && !footer.hasReplacementSuggestions)
     }
 }
 }

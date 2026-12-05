@@ -167,8 +167,14 @@ extension AIConversation {
     /// 会議に当てる提案。提案中で、返事の行が出ている依頼のもの。
     /// 取り消した依頼や送達不明の依頼は返事の行が出ず「登録」「却下」を置けないので、その提案は当てない。後から返事が届けば当てる
     public var appliedReplacementSuggestions: [AIReplacementSuggestion] {
+        visibleReplacementSuggestions.filter { $0.decision == .pending }
+    }
+    /// 書き起こしウィンドウに出す提案。返事の行が出ている依頼のもので、決めた後も残す。届いた順
+    /// フッターの「辞書」の一覧と、返事の行の下の一覧が同じ提案を指すようにする
+    public var visibleReplacementSuggestions: [AIReplacementSuggestion] {
+        guard !replacementSuggestions.isEmpty else { return [] }
         let shown = Set(questions.filter(AITimeline.showsReply).map(\.request.id))
-        return replacementSuggestions.filter { $0.decision == .pending && shown.contains($0.event.requestID) }
+        return replacementSuggestions.filter { shown.contains($0.event.requestID) }
     }
 }
 

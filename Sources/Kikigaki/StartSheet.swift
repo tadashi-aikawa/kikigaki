@@ -619,8 +619,8 @@ final class StartSheet: NSObject, NSTextViewDelegate {
             item.tag = profile.slot
             let title = NSMutableAttributedString(string: profile.name,
                 attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
-            let chips = (profile.identifySpeakers ? [SpeakerEstimationChip.text] : [])
-                + (profile.suggestReplacements ? [SpeakerEstimationChip.replacementText] : [])
+            let chips = SpeakerEstimationChip.texts(identifySpeakers: profile.identifySpeakers,
+                                                    suggestReplacements: profile.suggestReplacements)
             if !chips.isEmpty {
                 // 名前だけを先に縮め、一覧でも札を欠かさない。標準メニューの選択操作はそのまま使う。
                 let name = SpeakerEstimationChip.truncated(profile.name, font: .systemFont(ofSize: 13, weight: .semibold),
@@ -630,7 +630,8 @@ final class StartSheet: NSObject, NSTextViewDelegate {
                     title.append(NSAttributedString(string: "  "))
                     title.append(SpeakerEstimationChip.attachment(for: item, text: chip))
                 }
-                let spoken = (profile.identifySpeakers ? " 話者名を推定" : "") + (profile.suggestReplacements ? " 置換辞書を提案" : "")
+                let spoken = SpeakerEstimationChip.spoken(identifySpeakers: profile.identifySpeakers,
+                                                          suggestReplacements: profile.suggestReplacements)
                 item.setAccessibilityLabel(profile.name + spoken + " " + Self.meta(profile))
                 item.toolTip = profile.name + spoken
             }
@@ -672,8 +673,11 @@ final class StartSheet: NSObject, NSTextViewDelegate {
             item.image = AIProfileAvatar.image(name: profile.name, source: profile.avatar, store: avatars)
         }
         (manualDestination.cell as? NSPopUpButtonCell)?.menuItem = item
-        manualDestination.showsSpeakerEstimation = profiles.first { $0.slot == selectedManualSlot }?.identifySpeakers == true
-        manualDestination.setAccessibilityValue(item.title + (manualDestination.showsSpeakerEstimation ? " 話者名を推定" : ""))
+        let profile = profiles.first { $0.slot == selectedManualSlot }
+        manualDestination.chips = SpeakerEstimationChip.texts(identifySpeakers: profile?.identifySpeakers == true,
+                                                              suggestReplacements: profile?.suggestReplacements == true)
+        manualDestination.setAccessibilityValue(item.title + SpeakerEstimationChip.spoken(
+            identifySpeakers: profile?.identifySpeakers == true, suggestReplacements: profile?.suggestReplacements == true))
         manualDestination.toolTip = item.title
         manualDestination.needsDisplay = true
     }
@@ -685,8 +689,11 @@ final class StartSheet: NSObject, NSTextViewDelegate {
             item.image = AIProfileAvatar.image(name: profile.name, source: profile.avatar, store: avatars)
         }
         (destination.cell as? NSPopUpButtonCell)?.menuItem = item
-        destination.showsSpeakerEstimation = profiles.first { $0.slot == selectedSlot }?.identifySpeakers == true
-        destination.setAccessibilityValue(item.title + (destination.showsSpeakerEstimation ? " 話者名を推定" : ""))
+        let profile = profiles.first { $0.slot == selectedSlot }
+        destination.chips = SpeakerEstimationChip.texts(identifySpeakers: profile?.identifySpeakers == true,
+                                                        suggestReplacements: profile?.suggestReplacements == true)
+        destination.setAccessibilityValue(item.title + SpeakerEstimationChip.spoken(
+            identifySpeakers: profile?.identifySpeakers == true, suggestReplacements: profile?.suggestReplacements == true))
         destination.toolTip = item.title
         destination.needsDisplay = true
     }

@@ -47,8 +47,8 @@ final class AIDestinationPicker: NSStackView {
             popup.addItem(withTitle: item.name)
             popup.lastItem?.representedObject = item.slot
             // 開始シートの一覧と同じく、名前の右に札を添える。選び直すときに推定付きの宛先を見分けられる。
-            let chips = (item.identifySpeakers ? [SpeakerEstimationChip.text] : [])
-                + (item.suggestReplacements ? [SpeakerEstimationChip.replacementText] : [])
+            let chips = SpeakerEstimationChip.texts(identifySpeakers: item.identifySpeakers,
+                                                    suggestReplacements: item.suggestReplacements)
             if !chips.isEmpty, let entry = popup.lastItem {
                 let title = NSMutableAttributedString(string: item.name, attributes: [.font: NSFont.menuFont(ofSize: 13)])
                 for chip in chips {
@@ -56,7 +56,8 @@ final class AIDestinationPicker: NSStackView {
                     title.append(SpeakerEstimationChip.attachment(for: entry, text: chip))
                 }
                 entry.attributedTitle = title
-                let spoken = (item.identifySpeakers ? " 話者名を推定" : "") + (item.suggestReplacements ? " 置換辞書を提案" : "")
+                let spoken = SpeakerEstimationChip.spoken(identifySpeakers: item.identifySpeakers,
+                                                          suggestReplacements: item.suggestReplacements)
                 entry.setAccessibilityLabel(item.name + spoken)
                 entry.toolTip = item.name + spoken
             }
