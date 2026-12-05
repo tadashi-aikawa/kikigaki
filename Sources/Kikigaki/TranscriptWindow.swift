@@ -5,9 +5,12 @@ import KikigakiCore
 final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegate, NSMenuItemValidation, NSWindowDelegate {
     var onRename: ((Int, String) -> Void)?
     /// 「辞書に登録…」の確定。聞き違いと正しい語を渡し、書けなければ理由を投げる。仕様は docs/replacement-dictionary.md
-    var onRegisterReplacement: ((String, String) throws -> Void)?
+    /// 聞き違い・正しい語・登録先・シートで見せたプロジェクトの辞書
+    var onRegisterReplacement: ((String, String, ReplacementDictionaryTarget, URL?) throws -> Void)?
     /// 登録のシートで正しい語の候補に出す、辞書の正しい語
     var dictionaryWords: [String] = []
+    /// 表示中の会議のプロジェクトの辞書。あれば登録のシートで登録先を選べる
+    var projectDictionaryURL: URL?
     /// AIの置換辞書の提案への「登録」「却下」。イベントIDと決定を渡す。仕様は docs/ai-participant.md の「置換辞書の提案」
     var onDecideReplacement: ((String, AIReplacementSuggestion.Decision) -> Void)?
     var onSubmitTyped: ((String, [TypedImageDraft]) -> Bool)?

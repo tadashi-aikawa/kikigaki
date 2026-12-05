@@ -137,6 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 撮っているディスプレイの上のバッジと知らせ。
     private lazy var screenIndicator = ScreenIndicatorOverlay()
     private var session: MeetingSession?
+    /// 個人の辞書と、表示中の会議のプロジェクトの辞書。仕様は docs/replacement-dictionary.md の「プロジェクトの辞書」
+    private var dictionaries = ReplacementDictionarySources(personalURL: AppDelegate.dictionaryPath())
     private var config: ResolvedConfig?
     /// 話者判別モデルの先読み。開始操作を待たせないよう起動直後に走らせる
     private var modelsTask: Task<DiarizationModels.Loaded, Error>?
@@ -261,11 +263,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = TranscriptWindowController()
         window.minutesSplit.preview.herdrCommand = { [weak self] in self?.config?.ai?.herdrCommand }
         window.onRename = { session.rename(slot: $0, to: $1) }
-        window.onRegisterReplacement = { [weak self] variant, word in
-            let dictionary = try ReplacementDictionaryFile.register(variant: variant, to: word, at: Self.dictionaryPath())
+        window.onRegisterReplacement = { [weak self] variant, word, target, shownProject in
+            guard let self else { return }
+            // シートを開いた後に議事録が変わり、見せたプロジェクトの辞書と書き先がずれたら書かない
+            if target == .project, self.dictionaries.projectURL != shownProject {
+                throw ReplacementRegistrationError.projectChanged
+            }
+            let target = self.dictionaries.resolved(target)
+            // 個人の辞書へ足しても、同じ聞き違いはプロジェクトの別の語が勝つので効かない
+            if let shadowing = self.dictionaries.shadowingWord(for: variant, word: word, target: target) {
+                throw ReplacementRegistrationError.shadowedByProject(variant: variant, word: shadowing)
+            }
+            let dictionary = try ReplacementDictionaryFile.register(variant: variant, to: word, at: self.dictionaries.url(for: target))
             // 語は会議の本文から選ぶので、診断フラグの無い通常ログには出さない
-            Self.log("辞書に登録した")
-            self?.applyDictionary(dictionary)
+            Self.log(target == .project ? "プロジェクトの辞書に登録した" : "辞書に登録した")
+            self.dictionaries.replace(target, with: dictionary)
+            self.applyDictionaries()
         }
         window.onDecideReplacement = { [weak self] eventID, decision in self?.decideReplacement(eventID, decision) }
         window.onSubmitTyped = { session.submitTyped($0, images: $1) }
@@ -365,6 +378,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.terminateWhenIdle = false
                 NSApp.reply(toApplicationShouldTerminate: true)
             }
+            // 最後に行う。差し替えると会議が当て直して通知し直すので、この通知の古いスナップショットで後の処理を進めない
+            self.refreshProjectDictionary()
         }
         window.apply(session.snapshot)
 
@@ -725,13 +740,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 置換辞書を読み直す。読めなければ知らせ、前の辞書のまま続ける。仕様は docs/replacement-dictionary.md
+    /// 置換辞書を読み直す。個人の辞書とプロジェクトの辞書の両方を読む。
+    /// 読めなければ知らせ、前の辞書のまま続ける。仕様は docs/replacement-dictionary.md
     private func reloadDictionary() {
-        do {
-            applyDictionary(try ReplacementDictionaryFile.load(from: Self.dictionaryPath()))
-        } catch {
+        do { try dictionaries.reloadPersonal() }
+        catch {
             Self.log("辞書の読み込みに失敗: \(error)")
-            showAlert("辞書ファイルを読み込めません", detail: "\(Self.dictionaryPath().path)\n\(error)")
+            showAlert("辞書ファイルを読み込めません", detail: "\(dictionaries.personalURL.path)\n\(error)")
+        }
+        if case let .failed(url, error) = dictionaries.refreshProject(minutesPath: currentMinutesPath(), force: true) {
+            Self.log("プロジェクトの辞書の読み込みに失敗: \(error)")
+            showAlert("プロジェクトの辞書を読み込めません", detail: "\(url.path)\n\(error)")
+        }
+        applyDictionaries()
+    }
+
+    /// 表示中の会議の議事録。会議の議事録がまだ無ければ、パス欄から置いた待機中の指定
+    private func currentMinutesPath() -> String? {
+        guard let session else { return nil }
+        if let store = try? session.previewMinutesStore() { return store.state.minutesPath }
+        return session.waitingMinutesPath
+    }
+
+    /// 議事録が変わったら、そこから最も近いプロジェクトの辞書へ切り替える。同じ議事録の間はファイルを探さない
+    private func refreshProjectDictionary() {
+        switch dictionaries.refreshProject(minutesPath: currentMinutesPath()) {
+        case .unchanged: return
+        case .changed: applyDictionaries()
+        case let .failed(url, error):
+            Self.log("プロジェクトの辞書の読み込みに失敗: \(error)")
+            applyDictionaries()
+            // 会議の更新の通知の中から呼ばれるので、モーダルは通知を抜けてから出す
+            DispatchQueue.main.async { [weak self] in
+                self?.showAlert("プロジェクトの辞書を読み込めません", detail: "\(url.path)\n\(error)")
+            }
         }
     }
 
@@ -746,32 +788,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 却下として残すと、却下の表示のまま次の会議でも置き換わるので、登録として残す
         // 判定はファイルを読み直して行い、読んだ辞書を当てる。エディタで足した組も消した組も、再読込を待たずに見る。
         // 読めなければ登録済みか分からないので、却下を残さない
+        // 個人の辞書とプロジェクトの辞書の両方を見る
         if decision == .rejected {
-            let file: ReplacementDictionary
-            do { file = try ReplacementDictionaryFile.load(from: Self.dictionaryPath()) }
+            var reloaded = dictionaries
+            do { try reloaded.reloadPersonal() }
             catch {
                 Self.log("却下の前に辞書ファイルを読めません: \(error)")
-                showAlert("提案を却下できません", detail: "辞書ファイルを読み込めません。\n\(Self.dictionaryPath().path)\n\(error)")
+                showAlert("提案を却下できません", detail: "辞書ファイルを読み込めません。\n\(dictionaries.personalURL.path)\n\(error)")
                 return
             }
-            applyDictionary(file)
+            if case let .failed(url, error) = reloaded.refreshProject(minutesPath: currentMinutesPath(), force: true) {
+                Self.log("却下の前にプロジェクトの辞書を読めません: \(error)")
+                showAlert("提案を却下できません", detail: "プロジェクトの辞書を読み込めません。\n\(url.path)\n\(error)")
+                return
+            }
+            dictionaries = reloaded
+            applyDictionaries()
         }
+        // 提案の「登録」はプロジェクトの辞書へ書く。無ければ個人の辞書
+        let target = dictionaries.resolved(.project)
+        let url = dictionaries.url(for: target)
         if decision == .rejected, session.fileDictionary.word(for: event.misheard) == event.correct {
             decision = .registered
             showAlert("辞書ファイルに登録済みです",
                       detail: "「\(event.misheard)」は「\(event.correct)」の聞き違いとして辞書ファイルにあります。取り消すときは辞書ファイルを直してください")
         } else if decision == .registered {
             do {
-                let dictionary = try ReplacementDictionaryFile.register(variant: event.misheard, to: event.correct, at: Self.dictionaryPath())
-                Self.log("AIの提案を辞書に登録した")
-                applyDictionary(dictionary)
+                let dictionary = try ReplacementDictionaryFile.register(variant: event.misheard, to: event.correct, at: url)
+                Self.log(target == .project ? "AIの提案をプロジェクトの辞書に登録した" : "AIの提案を辞書に登録した")
+                dictionaries.replace(target, with: dictionary)
+                applyDictionaries()
             } catch let ReplacementDictionaryFile.FileError.alreadyRegistered(_, word) where word == event.correct {
                 // 提案の後に手で同じ組を登録していた。辞書を読み直して当ててから、登録済みとして残す。
                 // 読めなければ辞書の組を当てられず本文が戻るので、決定を残さない
-                do { applyDictionary(try ReplacementDictionaryFile.load(from: Self.dictionaryPath())) }
+                do { dictionaries.replace(target, with: try ReplacementDictionaryFile.load(from: url)); applyDictionaries() }
                 catch {
                     Self.log("登録済みの辞書ファイルを読めません: \(error)")
-                    showAlert("辞書ファイルを読み込めません", detail: "\(Self.dictionaryPath().path)\n\(error)")
+                    showAlert("辞書ファイルを読み込めません", detail: "\(url.path)\n\(error)")
                     return
                 }
             } catch {
@@ -789,9 +842,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func applyDictionary(_ dictionary: ReplacementDictionary) {
+    private func applyDictionaries() {
+        let dictionary = dictionaries.dictionary
+        // 個人とプロジェクトの両方にある語は1つにする
+        var seen = Set<[UInt8]>()
+        window?.dictionaryWords = dictionary.entries.map(\.word).filter { seen.insert(Array($0.utf8)).inserted }
+        window?.projectDictionaryURL = dictionaries.projectURL
         session?.update(dictionary: dictionary)
-        window?.dictionaryWords = dictionary.entries.map(\.word)
     }
 
     private func reloadConfig() {

@@ -240,5 +240,21 @@ extension AppKitTests {
         hover.recheck()
         #expect(hover.shownText == nil && !hover.isTracking(thirdBody))
     }
+
+    @Test func 登録のシートはプロジェクトの辞書があるときだけ登録先を出しプロジェクトを既定にする() {
+        let personal = ReplacementRegistrationForm(variant: "陣内", words: ["KIKIGAKI"], projectURL: nil)
+        #expect(personal.targetPopup == nil && personal.target == .personal && personal.grid.numberOfRows == 2)
+        #expect(personal.projectURL == nil)
+
+        let url = URL(fileURLWithPath: "/Users/tadashi/work/docs/.kikigaki/dictionary.toml")
+        let form = ReplacementRegistrationForm(variant: "陣内", words: [], projectURL: url)
+        let popup = form.targetPopup
+        #expect(form.grid.numberOfRows == 3)
+        #expect(popup?.itemTitles == ["プロジェクト(docs)", "個人"])
+        #expect(popup?.item(at: 0)?.toolTip == url.path)
+        #expect(form.target == .project && form.projectURL == url)
+        popup?.selectItem(at: 1)
+        #expect(form.target == .personal)
+    }
 }
 }
