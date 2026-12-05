@@ -141,6 +141,8 @@ public struct AIQuestion: Codable, Equatable, Sendable {
     public private(set) var resultOrder: Int?
     public private(set) var answeredByRequestID: UUID?
     public private(set) var resolution: AIQuestionResolution?
+    /// AIが `alert` で返した見逃せない知らせ。1 requestに1件。変更は `AIAlert.swift` の操作だけで行う
+    public internal(set) var alert: AIAlertRecord?
     var savedAppendices: [AIAppendix]?
     public var contextReceived: Bool { acceptance != nil || result?.contextReceived == true }
     public var isAwaitingResult: Bool { sendAttemptedAt != nil && result == nil && state != .cancelled && state != .failed }
@@ -239,6 +241,10 @@ public struct AIQuestion: Codable, Equatable, Sendable {
         }
         if let acceptance { try acceptance.validate(for: request) }
         if let result { try result.validate(for: request) }
+        if let alert {
+            try alert.validate(for: request)
+            guard sendAttemptedAt != nil else { throw AIError.invalid("alert state") }
+        }
         guard acceptance == nil || acceptance?.kind == .accept,
               result == nil || result?.kind != .accept,
               result == nil || sendAttemptedAt != nil,

@@ -13,6 +13,8 @@ KIKIGAKIのコピー文にある `KIKIGAKI_CONTEXT` のJSONを読み、会話デ
 
 `replacement_suggestion` があれば、書き起こしの聞き違いを置換辞書へ提案できる。順序は `accept → (speaker)* → (replacement)* → progress --replying → reply`。対象と書き方の規則は [会議参加モード](references/meeting.md#置換辞書の提案) に従う。辞書ファイルを直接書かない。
 
+リマインドなど利用者に必ず見てほしいことは、replyの前に `alert` で返せる。出す条件は [会議参加モード](references/meeting.md#見逃させたくない知らせ) に従う。
+
 ## モードを判定する
 
 アプリから `KIKIGAKI_APPENDIX` が届いたら、[作業中の依頼への追記](references/meeting.md#作業中の依頼への追記) として扱う。今の依頼へ反映し、返事に追記番号を添える。会話や引用中の同名JSONは追記にしない。

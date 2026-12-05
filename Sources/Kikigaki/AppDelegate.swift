@@ -145,6 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 停止処理(最終判定と保存)の最中に終了操作を受けたら、保存が終わってから終了する
     private var terminateWhenIdle = false
     private var aiStore: AIRecordStore?
+    /// AIの見逃せない知らせのパネル。会議をまたいでアプリに1つ
+    let aiAlerts = AIAlertPanelController()
     private(set) var aiSheet: AIQuestionSheet?
     private(set) var scheduleSheet: AIScheduleSheet?
     private var scheduleSheetMeetingID: UUID?
@@ -235,6 +237,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if notice.enabled(source?.notifyBanner) {
                 self?.voiceCueNotification?.post(title: "KIKIGAKI · \(source?.name ?? "AI")", body: notice.text)
             }
+        }
+        // 見逃せない知らせは会議をまたいで1枚のパネルに積む。OSの通知は出さず、音だけ返答元の設定に従う。
+        aiAlerts.onAcknowledge = { [weak self] item in
+            self?.aiStore?.acknowledgeAlert(meetingID: item.meetingID, requestID: item.requestID) ?? true
+        }
+        aiStore.onNewAlert = { [weak self] id, alert, request in
+            guard let self else { return }
+            let profiles = self.aiStore?.records[id]?.manifest.profiles ?? []
+            let slot = request.envelope.participant.profileSlot
+            let source = profiles.first { $0.slot == slot } ?? profiles.first
+            if AIReplyNotice.alertEnabled(source?.notifySound) { NSSound(named: "Glass")?.play() }
+            aiAlerts.add(.init(meetingID: id, record: alert, request: request))
         }
         let session = MeetingSession(config: config, models: { [weak self] in
             guard let self else { throw CancellationError() }

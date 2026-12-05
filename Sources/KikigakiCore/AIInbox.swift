@@ -110,6 +110,14 @@ public struct AIInbox: Sendable {
         return event
     }
 
+    public static func decodeAlert(_ data: Data, filename: String, for request: AIRequest) throws -> AIAlertEvent {
+        guard data.count <= AILimits.eventBytes else { throw AIError.tooLarge }
+        let event = try AIJSON.decode(AIAlertEvent.self, from: data)
+        try event.validate(for: request)
+        guard filename == event.filename else { throw AIError.mismatch }
+        return event
+    }
+
     public static func decodeProgress(_ data: Data, filename: String, for request: AIRequest) throws -> AIProgressEvent {
         guard data.count <= AILimits.eventBytes else { throw AIError.tooLarge }
         let event = try AIJSON.decode(AIProgressEvent.self, from: data)

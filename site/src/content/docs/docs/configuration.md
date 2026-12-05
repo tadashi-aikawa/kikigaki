@@ -178,7 +178,7 @@ avatar = "~/Pictures/avatars/tanaka.png"
 | `allowWork`<span class="since">v0.4.0 から</span> | `true` | 送信シートの「作業を許可する」の初期値 |
 | `identifySpeakers`<span class="since">v0.14.0 から</span> | `false` | `true` で、会話を送るときにAIへ話者名の割当も頼む。名乗りなどの根拠がある名前だけを付ける |
 | `suggestReplacements`<span class="since">v0.27.0 から</span> | `false` | `true` で、会話を送るときにAIへ置換辞書の提案も頼む。提案はその会議にだけ効き、書き起こしウィンドウで「登録」したものだけを `dictionary.toml` へ書く |
-| `notifySound`<span class="since">v0.4.0 から</span> | 人が待つ返事だけ | この宛先から返事が届いたときに通知音を鳴らす。省略時は、手動の依頼への返事と確認質問で鳴らし、自動送信への通常の返事では鳴らさない。`true` か `false` を書くと、手動・自動送信を問わずその値に従う。詳しくは [返事が届いたら音と通知で知らせる](../ai-participant/#返事が届いたら音と通知で知らせる) |
+| `notifySound`<span class="since">v0.4.0 から</span> | 人が待つ返事だけ | この宛先から返事が届いたときに通知音を鳴らす。省略時は、手動の依頼への返事と確認質問で鳴らし、自動送信への通常の返事では鳴らさない。`true` か `false` を書くと、手動・自動送信を問わずその値に従う。詳しくは [返事が届いたら音と通知で知らせる](../ai-participant/#返事が届いたら音と通知で知らせる)。[見逃せない知らせ](../ai-participant/#見逃せない知らせを受け取る) のパネルが出たときの音もこの値に従い、省略時は鳴らす |
 | `notifyBanner`<span class="since">v0.16.0 から</span> | 人が待つ返事だけ | この宛先から返事が届いたときにOSの通知を出す。本文は返事の冒頭。省略時と書いたときの効き方は `notifySound` と同じ |
 
 ### 送信キー `[aiSubmitKeys]`

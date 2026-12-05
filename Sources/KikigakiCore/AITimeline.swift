@@ -93,6 +93,9 @@ public enum AITimeline {
             case .cancelled where question.result == nil: sendNotes.append("取消")
             default: break
             }
+            let replyRow = replyKind(question)
+            // 返事の行が無い送達不明・取消の依頼でも、知らせは送信の行で見えるようにする。
+            if replyRow == nil, let alert = question.alert { sendNotes.append(alert.note()) }
             built.append((Item(requestID: request.id, number: request.number, participantName: participant.participantName,
                                automatic: automatic, kind: sendKind, anchor: sendAnchor,
                                slot: slot(for: sendAnchor, dates: dates, endedAt: endedAt), date: sendDate, durationSeconds: nil,
@@ -102,7 +105,7 @@ public enum AITimeline {
                                canCancel: question.state == .deliveryUnknown && question.isAwaitingResult),
                           rank: rank(sendAnchor), sortDate: sendDate, side: 0, order: request.number))
 
-            guard let reply = replyKind(question) else { continue }
+            guard let reply = replyRow else { continue }
             let waiting = reply == .reply(.waiting)
             let arrival = question.resultReceivedAt ?? sendDate
             let anchor: Anchor = waiting ? .tail : .at(arrival)
@@ -127,6 +130,7 @@ public enum AITimeline {
                let number = conversation.questions.first(where: { $0.request.id == child })?.request.number {
                 notes.append("#\(number)で返答")
             }
+            if let alert = question.alert { notes.append(alert.note()) }
             // 引用は手動typedの送信だけに添える。声は発話そのものが送信文で、自動は毎回同じ定型文になる。
             let quote = sendKind == .sendRow ? request.displayQuestion : ""
             built.append((Item(requestID: request.id, number: request.number, participantName: participant.participantName,

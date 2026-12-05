@@ -1,0 +1,351 @@
+import AppKit
+import KikigakiCore
+
+/// AIの見逃せない知らせを、マウスのあるディスプレイの上端の中央へ最前面で出すパネル。
+/// 仕様は [AI参加者の設計](docs/ai-participant.md) の「見逃せない知らせ」
+///
+/// - 会議をまたいでアプリに1つ。録音の停止や新しい会議では消さない
+/// - KIKIGAKIを前面に出さず、キーボードのフォーカスも取らない。ボタンは最初のクリックで効かせる
+/// - 文字の倍率は掛けない。利用者ひとりへの知らせで、参加者がみんなで読むものではない
+@MainActor
+final class AIAlertPanelController {
+    static let width: CGFloat = 380
+    static let topMargin: CGFloat = 12
+    static let badgeHeight: CGFloat = 26
+
+    private(set) var queue = AIAlertQueue()
+    let panel = AIAlertWindow()
+    /// 出しているディスプレイ。届いた時点でマウスのある画面に決め、確認・畳むでは動かさない
+    private var screen: NSScreen?
+    /// 「確認した」の知らせを会議の記録へ渡す。保存できたときだけtrueを返し、パネルから外す。
+    /// 保存できなければ同じ知らせを出したままにして、もう一度確認できるようにする。
+    var onAcknowledge: ((AIAlertQueue.Item) -> Bool)?
+    /// 時刻の表記。テストで固定する
+    var timeZone: TimeZone = .current
+    let card = AIAlertCardView()
+    let badge = AIAlertBadgeView()
+
+    init() {
+        card.onLater = { [weak self] in self?.collapse() }
+        card.onAcknowledge = { [weak self] in self?.acknowledgeCurrent() }
+        badge.onClick = { [weak self] in self?.expand() }
+    }
+
+    func add(_ item: AIAlertQueue.Item, screen: NSScreen? = nil) {
+        guard queue.add(item) else { return }
+        self.screen = screen ?? Self.screenWithMouse()
+        render()
+        let others = queue.items.count - 1
+        NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
+            .announcement: "\(item.participantName)からの知らせ。\(item.body)" + (others > 0 ? "。ほか\(others)件" : ""),
+            .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    func acknowledgeCurrent() {
+        guard case let .panel(item, _) = queue.display else { return }
+        guard onAcknowledge?(item) ?? true else {
+            failedRequestID = item.requestID
+            render()
+            return
+        }
+        failedRequestID = nil
+        _ = queue.acknowledgeCurrent()
+        render()
+    }
+
+    /// 確認を保存できなかった知らせ。パネルにその旨を出す
+    private var failedRequestID: UUID?
+
+    func collapse() { queue.collapse(); render() }
+    func expand() { queue.expand(); render() }
+
+    static func screenWithMouse() -> NSScreen? {
+        let point = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
+    }
+
+    /// パネルとバッジの置き場。使える領域の上端から12pt下げ、左右の中央に置く。
+    static func frame(size: NSSize, in visible: NSRect) -> NSRect {
+        NSRect(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - topMargin - size.height).rounded(),
+               width: size.width, height: size.height)
+    }
+
+    private func render() {
+        switch queue.display {
+        case .hidden:
+            panel.orderOut(nil)
+            panel.contentView = nil
+        case let .panel(item, others):
+            card.show(item, others: others, timeZone: timeZone, failed: item.requestID == failedRequestID)
+            // 改行の多い本文でもボタンが使える領域の外へ出ないよう、高さを抑えて本文をスクロールさせる。
+            card.maxHeight = visibleFrame.height - Self.topMargin * 2
+            place(card, size: card.fittingSize(width: Self.width))
+        case let .badge(count):
+            badge.count = count
+            place(badge, size: badge.fittingSize)
+        }
+    }
+
+    private var visibleFrame: NSRect {
+        (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    private func place(_ view: NSView, size: NSSize) {
+        if panel.contentView !== view { panel.contentView = view }
+        panel.setFrame(Self.frame(size: size, in: visibleFrame), display: true)
+        view.needsLayout = true
+        panel.orderFrontRegardless()
+        panel.invalidateShadow()
+    }
+}
+
+/// 最前面の透明なパネル。中身のビューが角丸の面を描く。
+final class AIAlertWindow: NSPanel {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        animationBehavior = .utilityWindow
+        // メニューバーと同じ層に置き、全画面のアプリの上にも、どのデスクトップにも出す。
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        // 画面共有の相手から隠す。効くかはOSと共有するアプリによる。
+        sharingType = .none
+    }
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// 知らせ1件の面。上にAIの名前・「知らせ」・時刻、中に本文、下に「あとで」「確認した」。
+final class AIAlertCardView: NSView {
+    static let padding = NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16)
+    let avatar = NSTextField(labelWithString: "")
+    let nameLabel = NSTextField(labelWithString: "")
+    let kindLabel = NSTextField(labelWithString: "知らせ")
+    let timeLabel = NSTextField(labelWithString: "")
+    let bodyLabel = NSTextField(wrappingLabelWithString: "")
+    /// 本文が高さの上限を超えたときだけスクロールさせる
+    let bodyScroll = NSScrollView()
+    private let bodyDocument = AIAlertFlippedView()
+    let failureLabel = NSTextField(labelWithString: "確認を保存できませんでした。もう一度クリックしてください")
+    let laterButton = AIAlertButton(title: "あとで", primary: false)
+    let acknowledgeButton = AIAlertButton(title: "確認した", primary: true)
+    var onLater: (() -> Void)?
+    var onAcknowledge: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Washi.paper.cgColor
+        layer?.cornerRadius = 12
+        layer?.borderWidth = 1
+        layer?.borderColor = Washi.rule.cgColor
+        avatar.alignment = .center
+        avatar.font = .systemFont(ofSize: 12, weight: .bold)
+        avatar.textColor = Washi.ai.foreground
+        avatar.wantsLayer = true
+        avatar.layer?.backgroundColor = Washi.ai.background.cgColor
+        avatar.layer?.cornerRadius = 12
+        avatar.drawsBackground = false
+        nameLabel.font = .systemFont(ofSize: 14, weight: .bold)
+        nameLabel.textColor = Washi.ink
+        nameLabel.lineBreakMode = .byTruncatingTail
+        kindLabel.font = .systemFont(ofSize: 12, weight: .bold)
+        kindLabel.textColor = Washi.red
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        timeLabel.textColor = Washi.muted
+        timeLabel.alignment = .right
+        bodyLabel.font = .systemFont(ofSize: 15)
+        bodyLabel.textColor = Washi.ink
+        bodyLabel.isSelectable = true
+        bodyLabel.maximumNumberOfLines = 0
+        bodyDocument.addSubview(bodyLabel)
+        bodyScroll.documentView = bodyDocument
+        bodyScroll.drawsBackground = false
+        bodyScroll.hasVerticalScroller = true
+        bodyScroll.autohidesScrollers = true
+        // 重ねて出すスクローラにして、本文の幅を変えない。幅が変わると測った高さとずれる。
+        bodyScroll.scrollerStyle = .overlay
+        failureLabel.font = .systemFont(ofSize: 12)
+        failureLabel.textColor = Washi.red
+        failureLabel.isHidden = true
+        laterButton.onClick = { [weak self] in self?.onLater?() }
+        acknowledgeButton.onClick = { [weak self] in self?.onAcknowledge?() }
+        for view in [avatar, nameLabel, kindLabel, timeLabel, bodyScroll, failureLabel, laterButton, acknowledgeButton] as [NSView] {
+            addSubview(view)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func show(_ item: AIAlertQueue.Item, others: Int, timeZone: TimeZone, failed: Bool = false) {
+        avatar.stringValue = item.participantName.first.map(String.init) ?? "?"
+        nameLabel.stringValue = item.participantName
+        let time = AIAlertRecord.time(item.receivedAt, timeZone: timeZone)
+        timeLabel.stringValue = others > 0 ? "\(time)  ほか\(others)件" : time
+        bodyLabel.stringValue = item.body
+        // 同じ本文の知らせが続いても、次の知らせは先頭から読ませる。
+        if shownRequestID != item.requestID {
+            shownRequestID = item.requestID
+            bodyScroll.contentView.scroll(to: .zero)
+        }
+        failureLabel.isHidden = !failed
+        setAccessibilityLabel("\(item.participantName)からの知らせ")
+        needsLayout = true
+    }
+
+    private var shownRequestID: UUID?
+
+    /// パネル全体の高さの上限。超える分は本文をスクロールさせる
+    var maxHeight: CGFloat = .greatestFiniteMagnitude
+
+    private var contentWidth: CGFloat { bounds.width - Self.padding.left - Self.padding.right }
+
+    private func bodyHeight(width: CGFloat) -> CGFloat {
+        bodyLabel.preferredMaxLayoutWidth = width
+        return ceil(bodyLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height ?? 20)
+    }
+
+    /// 本文以外の高さ。見出し・余白・ボタン、確認を保存できなかったときはその一文
+    private var chromeHeight: CGFloat {
+        Self.padding.top + 24 + 8 + 12 + laterButton.fittingSize.height + Self.padding.bottom
+            + (failureLabel.isHidden ? 0 : 8 + 17)
+    }
+
+    private var visibleBodyLimit: CGFloat { max(40, maxHeight - chromeHeight) }
+
+    func fittingSize(width: CGFloat) -> NSSize {
+        let body = min(bodyHeight(width: width - Self.padding.left - Self.padding.right), visibleBodyLimit)
+        return NSSize(width: width, height: ceil(chromeHeight + body))
+    }
+
+    override func layout() {
+        super.layout()
+        let left = Self.padding.left, top = Self.padding.top
+        avatar.frame = NSRect(x: left, y: top, width: 24, height: 24)
+        timeLabel.sizeToFit()
+        let timeWidth = timeLabel.frame.width
+        timeLabel.frame = NSRect(x: bounds.width - Self.padding.right - timeWidth, y: top + 4, width: timeWidth, height: 17)
+        kindLabel.sizeToFit()
+        let nameX = left + 24 + 8
+        let available = timeLabel.frame.minX - 8 - nameX - kindLabel.frame.width - 8
+        nameLabel.sizeToFit()
+        nameLabel.frame = NSRect(x: nameX, y: top + 2, width: min(nameLabel.frame.width, max(0, available)), height: 20)
+        kindLabel.frame = NSRect(x: nameLabel.frame.maxX + 8, y: top + 4, width: kindLabel.frame.width, height: 17)
+        let fullHeight = bodyHeight(width: contentWidth)
+        bodyLabel.frame = NSRect(x: 0, y: 0, width: contentWidth, height: fullHeight)
+        bodyDocument.frame = bodyLabel.frame
+        bodyScroll.frame = NSRect(x: left, y: top + 24 + 8, width: contentWidth, height: min(fullHeight, visibleBodyLimit))
+        var nextY = bodyScroll.frame.maxY
+        if !failureLabel.isHidden {
+            failureLabel.frame = NSRect(x: left, y: nextY + 8, width: contentWidth, height: 17)
+            nextY = failureLabel.frame.maxY
+        }
+        let acknowledge = acknowledgeButton.fittingSize, later = laterButton.fittingSize
+        let buttonY = nextY + 12
+        acknowledgeButton.frame = NSRect(x: bounds.width - Self.padding.right - acknowledge.width, y: buttonY,
+                                         width: acknowledge.width, height: acknowledge.height)
+        laterButton.frame = NSRect(x: acknowledgeButton.frame.minX - 8 - later.width, y: buttonY,
+                                   width: later.width, height: later.height)
+    }
+}
+
+/// 本文のスクロールの中身。上から並べる。
+final class AIAlertFlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// 「あとで」で畳んだバッジ「知らせ N」。クリックでパネルへ戻す。
+final class AIAlertBadgeView: NSView {
+    var count = 0 { didSet { label.stringValue = "知らせ \(count)"; setAccessibilityLabel("未確認の知らせ \(count)件") } }
+    var onClick: (() -> Void)?
+    private let label = NSTextField(labelWithString: "")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Washi.paper.cgColor
+        layer?.cornerRadius = AIAlertPanelController.badgeHeight / 2
+        layer?.borderWidth = 1.5
+        layer?.borderColor = Washi.red.cgColor
+        label.font = .systemFont(ofSize: 12, weight: .bold)
+        label.textColor = Washi.red
+        addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    var text: String { label.stringValue }
+    override var fittingSize: NSSize {
+        label.sizeToFit()
+        return NSSize(width: ceil(label.frame.width) + 24, height: AIAlertPanelController.badgeHeight)
+    }
+    override func layout() {
+        super.layout()
+        label.sizeToFit()
+        label.frame.origin = NSPoint(x: ((bounds.width - label.frame.width) / 2).rounded(),
+                                     y: ((bounds.height - label.frame.height) / 2).rounded())
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+}
+
+/// パネルのボタン。主の「確認した」は墨の塗り、「あとで」は和紙の面に罫の輪郭。
+/// 朱の塗りは録音の開始のために残す。
+final class AIAlertButton: NSView {
+    let title: String
+    let primary: Bool
+    var onClick: (() -> Void)?
+    private var pressed = false { didSet { needsDisplay = true } }
+
+    init(title: String, primary: Bool) {
+        self.title = title; self.primary = primary
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    private var attributes: [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: 13, weight: primary ? .semibold : .regular),
+         .foregroundColor: primary ? Washi.paper : Washi.ink]
+    }
+    override var fittingSize: NSSize {
+        let size = (title as NSString).size(withAttributes: attributes)
+        return NSSize(width: ceil(size.width) + 24, height: 26)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        if primary {
+            (pressed ? Washi.tentative : Washi.ink).setFill(); path.fill()
+        } else {
+            (pressed ? Washi.shade : Washi.paper).setFill(); path.fill()
+            Washi.rule.setStroke(); path.lineWidth = 1; path.stroke()
+        }
+        let size = (title as NSString).size(withAttributes: attributes)
+        (title as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
+                                 withAttributes: attributes)
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseUp(with event: NSEvent) {
+        pressed = false
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+}

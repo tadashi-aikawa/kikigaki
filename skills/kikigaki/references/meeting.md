@@ -88,11 +88,29 @@ tentative_tailは確定していない付帯情報であり、snapshotへ追加�
 
 acceptの後、続きの作業を始める前に返す。resolveは通常のreplyの代わりにはならない。
 
+### 見逃させたくない知らせ
+
+リマインドなど、利用者に必ず目を通してほしいことは `alert` で返す。KIKIGAKIは画面の最前面にパネルを出し、利用者が「確認した」をクリックするまで消さない。
+
+- 出すのは、依頼文や会話が知らせを求めたときか、今すぐ見ないと利用者が困ることだけ。通常の回答・作業報告・確認質問は、指示が無ければ出さない。
+    - 依頼文: `participant.question`。利用者が宛先ごとに設定した毎回付く指示も、この末尾に入っている。
+- 本文はstdinで渡す、それだけで伝わる短い文。512バイト以内で、日本語ならおよそ170文字。
+- 1つの依頼に1件まで。同じ本文の再実行は同じevent IDを返し、違う本文は `conflict` で拒否される。
+- 時刻を指定して後で出す方法は無い。時刻に合わせた知らせは、その時刻を過ぎた最初の依頼で出す。
+- alertは通常のreplyの代わりにはならない。依頼は通常どおりreplyで閉じる。
+- alertはreplyより前に返す。replyの後は `after_reply` で拒否される。
+    - alertの完了を待ってからreplyを呼ぶ。2つを並列に呼ばない。
+
+```text
+<cli_path> alert --session <session_path> --request <request_id> --token <request_token> < alert.txt
+```
+
 次の全共通引数は先頭envelopeの値を使う。event ID、会議ID、保存時刻はCLIが作る。回答本文はstdinに渡す。
 
 ```text
 <cli_path> accept --session <session_path> --request <request_id> --token <request_token>
 <cli_path> minutes --session <session_path> --request <request_id> --token <request_token> --path <絶対パス>
+<cli_path> alert --session <session_path> --request <request_id> --token <request_token>
 <cli_path> speaker --session <session_path> --request <request_id> --token <request_token> --slot <A〜H> --name <候補名か会話に出てきた人名> [--confidence low]
 <cli_path> replacement --session <session_path> --request <request_id> --token <request_token> --misheard <本文の文字> --correct <正しい語>
 <cli_path> progress --session <session_path> --request <request_id> --token <request_token> --editing [--total <1〜999>]

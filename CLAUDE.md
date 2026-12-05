@@ -43,10 +43,11 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `UtterancePlayback.swift`: 発言の行から元の音声を流す区間。仕様は [発言ごとの音声再生](docs/utterance-playback.md)
   - `AudioFile.swift`: 音声ファイルの書き起こしの音源。録音日時の選び方と、開始シート・ヘッダーの表記。仕様は [音声ファイルの書き起こし](docs/audio-file.md)
   - AI設定、独立stream履歴、envelope、質問と受信イベント、AIの返事のMarkdownもここに置く。契約は [AI参加者の設計](docs/ai-participant.md)
+    - `AIAlert.swift`: AIの見逃せない知らせ。返送イベント、確認の記録、パネルに並べる順。仕様は [AI参加者の設計](docs/ai-participant.md) の「見逃せない知らせ」
     - AIが読んでよい画像の置き場 `image_dirs` の導出と検証は `MeetingFiles.swift` と `AIContext.swift`。契約は [AIへの受け渡し](docs/ai-handoff.md) の「画像の参照」
 - `Sources/KikigakiAIIO/`: アプリと返送CLIが共有するfd検証、原子的な保存、sessionとフック観測の型
 - `Sources/KikigakiCLI/`: 同梱CLI `kikigaki-cli`。配置は `.app/Contents/Helpers/kikigaki-cli`
-  - コマンド: `accept`・`reply`・`progress`・`notify`・`minutes`・`speaker`・`replacement`・`resolve`・`skill`・`next`。書式は `ReturnCommand.swift`、`SkillCommand.swift`、`NextCommand.swift`
+  - コマンド: `accept`・`reply`・`progress`・`notify`・`minutes`・`alert`・`speaker`・`replacement`・`resolve`・`skill`・`next`。書式は `ReturnCommand.swift`、`SkillCommand.swift`、`NextCommand.swift`
   - `reply` の本文はstdinから読み、固定requestの受信箱へ排他公開する。`minutes` は議事録の絶対パスを独立イベントとして同じ検証で保存する。会議Markdownへは直接書かない
   - `skill install|uninstall` は利用者が端末で打つ配布Skillの導入口。モデルの返送では使わない
 - `Sources/Kikigaki/`: 実行ターゲット (AppKit + Speech + FluidAudio)。Swift 5 言語モード (非 Sendable な型を音声スレッドと MainActor で受け渡すため)
@@ -60,6 +61,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `ScreenRecorder.swift` / `WebPEncoder.swift`: 画面の記録の撮影・保存・公開。ScreenCaptureKitのストリーム、録音中の対象の差し替え、「いま撮る」、libwebpでの符号化
   - `ScreenTargetButton.swift`: フッターの画面の記録の操作の描画
   - `ScreenIndicatorOverlay.swift`: 撮っているディスプレイの上のバッジと知らせのパネル
+  - `AIAlertPanel.swift`: AIの見逃せない知らせを最前面に出すパネルと、「あとで」で畳んだバッジ
   - `TranscriptWindow.swift` / `StatusItem.swift` / `AppDelegate.swift`
   - `TranscriptBodyText.swift` / `ReplacementRegistrationSheet.swift`: 発言と手入力の行の本文、置換した箇所の印と「辞書に登録…」
   - `AIReplacementList.swift`: AIの返事の下の「辞書の提案」と「登録」「却下」
@@ -188,7 +190,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
 | [議事録プレビューの設計](docs/minutes-preview.md) | 議事録の受け渡し、`ai/minutes.json`、書き込み許可と受け入れたリスク | 議事録の書き先・通知・Codexの許可を変える前 |
 | [議事録プレビューの表示例](docs/minutes-preview-example.md) | 描画の確認に使う議事録の例 | 描画を目で確かめるとき |
 | [議論のボード](docs/board.md) | ボードの設定、内蔵プロンプト、見出しの扱い | ボード・`BoardPrompt` を変える前。テストが本文を読む |
-| [AI参加者の設計](docs/ai-participant.md) | 会議参加モードの契約、envelope、受信箱、同梱CLI、Skill、フック、停止後の後片付け | AI参加・同梱CLI・返送・Skillを変える前 |
+| [AI参加者の設計](docs/ai-participant.md) | 会議参加モードの契約、envelope、受信箱、同梱CLI、Skill、フック、停止後の後片付け、見逃せない知らせ | AI参加・同梱CLI・返送・Skillを変える前 |
 | [アップデートの確認](docs/update-check.md) | 「アップデートを確認…」の結果ごとの表示、Homebrewの案内、録音中の例外 | 更新の確認・Homebrewの案内を変える前 |
 | [Homebrew tapの更新](docs/tap-update.md) | tap更新の認証と一時領域の後始末 | `update_tap.sh`を変える前 |
 | [AIへの受け渡し](docs/ai-handoff.md) | 「会話をコピー」と会話ファイルの契約、画像の参照と `image_dirs`、保存先の字句上の正規化 | 手動コピー・画像の参照・保存先のパスの扱いを変える前 |

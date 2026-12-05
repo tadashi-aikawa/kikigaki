@@ -99,6 +99,10 @@ public enum AIMarkdown {
                 let label = suggestion.decision == .pending && !applied.contains(event.eventID) ? "当てていない" : suggestion.label
                 lines.append("- 辞書の提案: \(event.misheard) → \(event.correct)(\(label)、根拠: \(oneLine(event.evidence.trimmingCharacters(in: .whitespacesAndNewlines))))")
             }
+            if let alert = question.alert {
+                lines.append("- 知らせ: " + alert.event.oneLine)
+                lines.append("- 知らせの確認: " + (alert.acknowledgedAt.map { date($0, timeZone: timeZone) } ?? "未確認"))
+            }
             if let accepted = question.acceptance { lines.append("- 受領: " + date(accepted.recordedAt, timeZone: timeZone)) }
             if let result = question.result {
                 lines.append("- 返事: " + date(result.recordedAt, timeZone: timeZone))

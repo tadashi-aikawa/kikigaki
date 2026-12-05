@@ -3,13 +3,15 @@ import KikigakiCore
 import KikigakiAIIO
 
 enum MinutesCommandError: Error { case invalidPath }
+/// 知らせは返事より前に返す。理由は `alert` の処理の先頭に書いた。
+enum AlertCommandError: Error { case afterReply }
 
 struct ReturnCommand: Sendable {
     let action: String
     let options: [String: String]
     let payload: String?
     init(_ arguments: [String]) throws {
-        guard let action = arguments.first, ["accept", "reply", "notify", "minutes", "progress", "speaker", "resolve", "replacement"].contains(action) else { throw AIError.invalid("command") }
+        guard let action = arguments.first, ["accept", "reply", "notify", "minutes", "progress", "speaker", "resolve", "replacement", "alert"].contains(action) else { throw AIError.invalid("command") }
         self.action = action
         var options: [String: String] = [:], payload: String?, index = 1
         while index < arguments.count {
@@ -200,6 +202,46 @@ struct ReturnCommand: Sendable {
             }
             return event.eventID
         }
+        if action == "alert" {
+            let target = base + ["inbox", AIAlertEvent.filename(requestID: request.id)]
+            // replyの後は受け付けない。返事を取り込むと会議は回収の登録簿から外れ、停止後はペインも閉じるので、
+            // 後から届いた知らせは再起動や後片付けで読まれないことがある。同じ本文の再実行だけは先の結果を返す。
+            let bytes = try input()
+            // 末尾の改行を除いた後の長さで判定する。読み込みの上限はそれより緩くしてある。
+            guard bytes.count <= AIAlertEvent.bodyBytes * 2 else { throw AIError.tooLarge }
+            guard let text = String(data: bytes, encoding: .utf8) else { throw AIError.invalid("UTF-8") }
+            let event = try AIAlertEvent(request: request, body: text, recordedAt: now)
+            let encoded = try AIJSON.encode(event)
+            guard encoded.count <= AILimits.eventBytes else { throw AIError.tooLarge }
+            func previousID() throws -> String {
+                let previous = try AIInbox.decodeAlert(files.read(target, limit: AILimits.eventBytes), filename: event.filename, for: request)
+                guard previous.sameContent(as: event) else { throw AIError.conflict }
+                try files.syncDirectory(Array(target.dropLast()))
+                return previous.eventID
+            }
+            // 受信箱がまだ無いと読み取りは安全でない階層として拒否されるので、書き込みと同じ検証で先に作る。
+            // replyの有無はstdinを読み終えてから、公開の直前に確かめる。同時に呼ばれたときの隙間を狭めるため。
+            // 同時実行を完全には直列化しない。Skillで「alertの完了を待ってからreply」と指示する。
+            _ = try files.directory(base + ["inbox"])
+            // 再実行・競合・reply後の拒否では何も保存しないので、Codexのスレッドは照合だけする。
+            func verified<T>(_ body: () throws -> T) throws -> T {
+                try verifyIdentity(session: session, environment: environment, files: files, sessions: sessions, generation: generation)
+                return try body()
+            }
+            do {
+                _ = try files.read(target, limit: AILimits.eventBytes)
+                return try verified(previousID)
+            } catch AIFileError.missing {}
+            do {
+                _ = try files.read(base + ["inbox", "\(request.id.uuidString).result.json"], limit: AILimits.eventBytes)
+                return try verified { throw AlertCommandError.afterReply }
+            } catch AIFileError.missing {}
+            try saveIdentity(session: session, environment: environment, files: files, sessions: sessions, generation: generation)
+            do { try files.write(encoded, to: target, replacing: false) }
+            // 1つの依頼に1件。同じ本文の再実行だけを成功にし、違う本文は先の知らせを保って拒否する。
+            catch AIError.conflict { return try previousID() }
+            return event.eventID
+        }
         if action == "progress" {
             let phase: AIProgressEvent.Phase = options["--editing"] != nil ? .editing : .replying
             var total: Int?
@@ -264,6 +306,18 @@ struct ReturnCommand: Sendable {
             try files.syncDirectory(Array(target.dropLast()))
         }
         return event.eventID
+    }
+
+    /// `saveIdentity` と同じ照合を、保存せずに行う。保存済みのthreadがあれば、それとも突き合わせる。
+    private func verifyIdentity(session: AISessionRecord, environment: [String: String], files: AIFileStore,
+                                sessions: [String], generation: Int) throws {
+        guard session.provider == .codex, let thread = environment["CODEX_THREAD_ID"], !thread.isEmpty else { return }
+        guard thread.utf8.count <= 512, !thread.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              session.connection?.sessionID == nil || session.connection?.sessionID == thread else { throw AIError.mismatch }
+        do {
+            guard try AIJSON.decode(String.self, from: files.read(sessions + ["\(generation).identity.json"], limit: 2048)) == thread
+            else { throw AIError.mismatch }
+        } catch AIFileError.missing {}
     }
 
     private func saveIdentity(session: AISessionRecord, environment: [String: String], files: AIFileStore,
