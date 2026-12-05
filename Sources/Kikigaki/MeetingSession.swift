@@ -116,7 +116,7 @@ final class MeetingSession {
     /// この会議の画面の記録。録音できる会議では「撮らない」で始めても作り、録音中に対象を替える。
     /// 音声ファイルの書き起こしとreplayはnil。仕様は docs/screen-capture.md
     private var screenRecorder: ScreenRecorder?
-    /// 録音中の画面の記録の対象と、フッターの表示。開始シートの選択も録音中の選び直しも `selectScreen` の1本の入口を通す。
+    /// 録音中の画面の記録の対象と、ヘッダーの表示。開始シートの選択も録音中の選び直しも `selectScreen` の1本の入口を通す。
     /// 会議ごとの値で、次の開始シートへは引き継がない。設定ファイルにも書き戻さない。
     private var screenTarget = ScreenTarget<ScreenDisplay>()
     private var screenHealth = ScreenCaptureHealth()
@@ -866,7 +866,7 @@ final class MeetingSession {
     }
 
     /// 画面が眠った。撮っていれば撮影を中断し、ストリームを閉じる。仕様は docs/screen-capture.md の「画面のスリープ」
-    /// 行は残さず、フッターと撮っている画面の印も替えない。目覚めたら同じ対象で続けるので、利用者から見て止めていない。
+    /// 行は残さず、ヘッダーの表示と撮っている画面の印も替えない。目覚めたら同じ対象で続けるので、利用者から見て止めていない。
     /// 保留は放さない。眠っている間も音声の判定はそのまま進み、話し始めで公開する。
     func screensDidSleep() {
         guard let screenRecorder, screenRecorder.sleep() else { return }
@@ -980,7 +980,7 @@ final class MeetingSession {
     }
 
     /// マイクの録音では、「撮らない」で始めても記録を作り、録音中に選び直せるようにする。
-    /// replayと音声ファイルの書き起こしは画面を撮らないので作らない。フッターの切り替えも出さない。
+    /// replayと音声ファイルの書き起こしは画面を撮らないので作らない。ヘッダーの切り替えも出さない。
     private func startScreenCapture(markdownURL: URL, source: AudioSource) {
         defer { pendingScreenDisplay = nil }
         guard source is MicSource || source is MicAndSystemSource else { return }
@@ -1002,10 +1002,10 @@ final class MeetingSession {
             isCurrentTarget: { [weak self] generation in self?.screenTarget.isCurrent(generation) ?? false })
     }
 
-    /// 画面の記録の対象を選ぶ。開始シートの選択も、録音中・一時停止中のフッターのメニューも、この1本の入口を通す。
+    /// 画面の記録の対象を選ぶ。開始シートの選択も、録音中・一時停止中のヘッダーのメニューも、この1本の入口を通す。
     /// いまの撮影を止めて、新しい対象で始め直す。仕様は docs/screen-capture.md の「録音中の切り替え」
     /// - 止める: その場で撮影を止め、保留を一時停止と同じ境界で公開する。替える前に受け付けた保存は、後から届いても公開する
-    /// - 始め直す: 録音中ならすぐ、一時停止中なら再開から。フッターの表示は撮影を始められた時点で替わる
+    /// - 始め直す: 録音中ならすぐ、一時停止中なら再開から。ヘッダーの表示は撮影を始められた時点で替わる
     /// - 続けて選んだら、最後に選んだものだけが効く。前の開始は世代が変わって開かずに戻る
     /// - 許可の確認はここで始める撮影の中で行う。メニューを開いた時点では行わない
     func selectScreen(_ display: ScreenDisplay?) {
@@ -1036,9 +1036,9 @@ final class MeetingSession {
     }
 
     /// グローバルキーで画面の記録を止める・入れ直す。仕様は docs/screen-capture.md の「グローバルキー」
-    /// 中身はフッターのメニューと同じ `selectScreen` を通す。行き先は `ScreenHotkeyChoice` が決める。
+    /// 中身はヘッダーのメニューと同じ `selectScreen` を通す。行き先は `ScreenHotkeyChoice` が決める。
     /// - 録音中: 結果は撮っている画面の印の知らせで見えるので、通知は出さない
-    /// - 一時停止中: 印を出さないので、通知で結果を知らせる。入れ直しはフッターと同じく再開から効く
+    /// - 一時停止中: 印を出さないので、通知で結果を知らせる。入れ直しはヘッダーのメニューと同じく再開から効く
     /// - 切り替えられない: ウィンドウが見えないまま押すので、手動送信のキーと同じく `Basso` と通知で断る
     @discardableResult
     func toggleScreenCapture(hotkey: GlobalHotkey) -> Bool {
@@ -1070,7 +1070,7 @@ final class MeetingSession {
         return true
     }
 
-    /// 選んだ対象で撮影を始められた。フッターの表示を替え、撮れなかった理由のヘッダーを消す。
+    /// 選んだ対象で撮影を始められた。画面の記録の操作の表示を替え、撮れなかった理由のヘッダーを消す。
     /// 切った後に始めたなら `記録を再開` を残す。ストリームを動かす前に呼ばれるので、替えた先の最初の1枚より前に置く。
     /// 古い対象の知らせは `ScreenTarget` が捨てる。
     private func screenStarted(_ recorder: ScreenRecorder, generation: Int) {
@@ -1157,7 +1157,7 @@ final class MeetingSession {
         emit()
     }
 
-    /// フッターの画面のメニューの「いま撮る」。録音中だけ。押した時点で1枚取り、しきい値によらず保存する。
+    /// ヘッダーの画面のメニューの「いま撮る」。録音中だけ。押した時点で1枚取り、しきい値によらず保存する。
     /// 受け付けたらtrue。
     @discardableResult
     func captureScreenNow() -> Bool {
@@ -1168,9 +1168,9 @@ final class MeetingSession {
     }
 
     /// グローバルキーの「いま撮る」。仕様は docs/screen-capture.md の「グローバルキー」
-    /// 撮れる場面はフッターのメニューの「いま撮る」と同じ。受け付けたら撮っているディスプレイのバッジで知らせる。
+    /// 撮れる場面はヘッダーのメニューの「いま撮る」と同じ。受け付けたら撮っているディスプレイのバッジで知らせる。
     /// - 知らせは受け付けた時点で出す。撮った音声位置と時刻も押した時点に置くので、押した瞬間を知らせる
-    ///   - 撮影APIが失敗したときは、フッターのメニューの「いま撮る」と同じ失敗の扱いになる
+    ///   - 撮影APIが失敗したときは、ヘッダーのメニューの「いま撮る」と同じ失敗の扱いになる
     /// - 撮れない: ウィンドウが見えないまま押すので、画面の記録のキーと同じく `Basso` と通知で断る
     @discardableResult
     func captureScreenNow(hotkey: GlobalHotkey) -> Bool {
@@ -1197,7 +1197,7 @@ final class MeetingSession {
         screenTarget.canCaptureNow(recording: snapshot.state == .recording) && screenRecorder?.canCaptureNow == true
     }
 
-    /// フッターの画面の操作。録音中と一時停止中で、画面を撮れる会議だけ。
+    /// ヘッダーの画面の操作。録音中と一時停止中で、画面を撮れる会議だけ。
     private var screenControl: ScreenControlState? {
         guard snapshot.state == .recording || snapshot.state == .paused, screenRecorder != nil else { return nil }
         return ScreenControlState(display: screenTarget.display, selected: screenTarget.selected, paused: snapshot.state == .paused)
@@ -2402,7 +2402,7 @@ extension MeetingSession {
         recorder.setStopGraceForTesting(.milliseconds(0))
         screenRecorder = recorder
         if let display {
-            // ストリームを開かずに撮影中にする。フッターの表示も撮っている状態にそろえる。
+            // ストリームを開かずに撮影中にする。ヘッダーの表示も撮っている状態にそろえる。
             _ = screenTarget.select(display)
             _ = recorder.retarget(display, generation: screenTarget.generation, capture: snapshot.state == .recording)
             recorder.openForTesting()

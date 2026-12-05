@@ -51,7 +51,6 @@ extension AppKitTests {
         for long in [false, true] {
             var state = try state(root, long: long)
             controller.apply(state)
-            footer.minutesNotice.isHidden = false
             let size = controller.windowWillResize(window, to: NSSize(width: width, height: 600))
             window.setFrame(NSRect(origin: window.frame.origin, size: size), display: false)
             let content = try #require(window.contentView)
@@ -61,7 +60,7 @@ extension AppKitTests {
             #expect(!footer.destinations.isHidden)
             #expect(footer.confirmation.count == 1 && !footer.confirmation.isHidden)
             #expect(footer.manualDestination.toolTip?.contains(state.manualDestination!.name) == true)
-            for button in [footer.confirmation, footer.warning, footer.minutesNotice, footer.pin, footer.more] {
+            for button in [footer.confirmation, footer.warning, footer.pin, footer.more] {
                 #expect(button.frame.width == 36)
                 #expect(button.frame.maxX <= footer.bounds.maxX - 15)
             }
@@ -132,7 +131,6 @@ extension AppKitTests {
         crowded.automaticDestination?.identifySpeakers = true
         crowded.manualDestination?.identifySpeakers = true
         controller.apply(crowded)
-        footer.minutesNotice.isHidden = false
         content.layoutSubtreeIfNeeded()
         for button in [footer.automaticDestination, footer.manualDestination] {
             #expect(button.nameFrame.width >= AIFooterDestination.minimumNameWidth)
@@ -185,29 +183,23 @@ extension AppKitTests {
         // 「辞書を提案」だけを省くときは「話者を推定」を残す。
         if automatic.drawnChips.count == 1 { #expect(automatic.drawnChips == [SpeakerEstimationChip.text]) }
         try capture(footer, name: "footer-\(width)-replacement-suggestion")
-        // 要返答・警告・議事録のアイコンが並ぶ狭い幅でも、状態の文字と重ねない。
+        // 要返答・警告が並ぶ狭い幅でも、状態の文字と重ねない。
         var crowded = try self.state(root, long: true, notices: true, manualWaiting: true)
         crowded.automaticDestination?.identifySpeakers = true
         crowded.automaticDestination?.suggestReplacements = true
+        crowded.screenControl = ScreenControlState(display: .off, selected: nil, paused: false)
         controller.apply(crowded)
-        footer.minutesNotice.isHidden = false
-        // 要返答・警告・議事録・画面の記録が並ぶ狭い幅では、「要判断」を足すと宛先ボタンが112ptを切るので「…」へ回す
+        // 画面の記録と議事録の印をヘッダーへ移したので、最小の420ptでも要返答・警告と並べて「要判断」を出せる
         footer.hasReplacementSuggestions = true
-        footer.screen.isHidden = false
         content.layoutSubtreeIfNeeded(); content.layoutSubtreeIfNeeded()
         for view in footer.arrangedSubviews where !view.isHidden {
             #expect(view.frame.minX >= 0 && view.frame.maxX <= footer.bounds.width, "\(view) \(view.frame) \(footer.bounds)")
         }
-        if width == 420 {
-            #expect(footer.replacements.isHidden && footer.showsReplacementsInMenu)
-            #expect(controller.footerMenu().items.last?.title.hasPrefix("未確定の辞書の提案") == true)
-        } else {
-            #expect(!footer.replacements.isHidden && !footer.showsReplacementsInMenu)
-            #expect(automatic.frame.width >= 112)
-            #expect(controller.footerMenu().items.contains { $0.title.hasPrefix("未確定の辞書の提案") } == false)
-        }
+        #expect(!footer.confirmation.isHidden && !footer.warning.isHidden)
+        #expect(!footer.replacements.isHidden && !footer.showsReplacementsInMenu)
+        #expect(footer.manualDestination.frame.width >= 112)
+        #expect(controller.footerMenu().items.contains { $0.title.hasPrefix("未確定の辞書の提案") } == false)
         try capture(footer, name: "footer-\(width)-replacement-crowded")
-        footer.screen.isHidden = true
         let statusX = automatic.bounds.width - 7 - 13 - automatic.statusWidth
         if let last = automatic.chipFrames.last { #expect(last.maxX <= statusX) }
         #expect(automatic.drawnChips.first.map { $0 == SpeakerEstimationChip.text } ?? true)
@@ -265,7 +257,6 @@ extension AppKitTests {
         defer { window.orderOut(nil) }
         controller.apply(try state(root, long: true, notices: false, automaticWaiting: true))
         let footer = controller.compactFooter
-        footer.minutesNotice.isHidden = false
         try #require(window.contentView).layoutSubtreeIfNeeded()
         #expect(footer.confirmation.isHidden && footer.warning.isHidden)
         #expect(footer.frame.height == 54)
@@ -311,7 +302,6 @@ extension AppKitTests {
                 state.manualDraftSendState = .unavailable("送信の準備中です")
             }
             controller.apply(state)
-            controller.compactFooter.minutesNotice.isHidden = false
             let size = controller.windowWillResize(window, to: NSSize(width: width, height: 600))
             window.setFrame(NSRect(origin: window.frame.origin, size: size), display: false)
             let content = try #require(window.contentView)

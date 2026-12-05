@@ -287,10 +287,17 @@ extension AppKitTests {
         #expect(controller.replacementPopover?.isShown == true)
         footer.replacements.callback?()
         #expect(controller.replacementPopover?.isShown == false)
-        // 要返答・警告・議事録が並ぶ420ptでは、手動の行に137ptを残せないので「…」から開く
+        // 最小の420ptで要返答・警告が並んでも、「要判断」はフッターに出る
         let narrow = controller.windowWillResize(window, to: NSSize(width: 420, height: 600))
         window.setFrame(NSRect(origin: window.frame.origin, size: narrow), display: false)
-        footer.confirmation.isHidden = false; footer.warning.isHidden = false; footer.minutesNotice.isHidden = false
+        footer.confirmation.isHidden = false; footer.warning.isHidden = false
+        window.contentView?.layoutSubtreeIfNeeded(); window.contentView?.layoutSubtreeIfNeeded()
+        #expect(!footer.replacements.isHidden && !footer.showsReplacementsInMenu)
+        // フッターに部品が増えて手動の行に137ptを残せなくなったら、「…」から開く
+        // 30ptなら「要判断」を足すと溢れ、外せば宛先の幅を保てる
+        let added = NSView(); added.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        footer.insertArrangedSubview(added, at: footer.arrangedSubviews.count - 2)
+        defer { added.removeFromSuperview() }
         window.contentView?.layoutSubtreeIfNeeded(); window.contentView?.layoutSubtreeIfNeeded()
         #expect(footer.replacements.isHidden && footer.showsReplacementsInMenu)
         #expect(footer.manualDestination.frame.width >= 112)

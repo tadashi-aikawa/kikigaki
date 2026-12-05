@@ -42,9 +42,9 @@ struct SessionSnapshot {
     var interimSaveWarning: String?
     /// 画面の記録の取得不能と、保存の3回連続の失敗。次に1枚保存できたら保存の失敗だけ消す。仕様は docs/screen-capture.md
     var screenCaptureWarning: String?
-    /// フッターの画面のメニューの「いま撮る」を押せるか。選んだ対象を撮っている録音中だけ
+    /// ヘッダーの画面のメニューの「いま撮る」を押せるか。選んだ対象を撮っている録音中だけ
     var canCaptureScreenNow = false
-    /// フッターの画面の操作。録音中と一時停止中で、画面を撮れる会議だけ持つ。仕様は docs/screen-capture.md の「録音中の切り替え」
+    /// ヘッダーの画面の操作。録音中と一時停止中で、画面を撮れる会議だけ持つ。仕様は docs/screen-capture.md の「録音中の切り替え」
     var screenControl: ScreenControlState?
     /// 撮っているディスプレイの上のバッジと知らせ。仕様は docs/screen-capture.md の「撮っている画面の印」
     var screenIndicator: ScreenIndicator<ScreenDisplay> = .hidden

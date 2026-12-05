@@ -118,7 +118,7 @@ extension AppKitTests {
         try await studyLane(name: "screen-lane-wide", size: NSSize(width: 860, height: 820), laneWidth: 400)
     }
 
-    /// フッターの画面の記録のメニュー。本物のメニューを画面に一瞬出し、メニューのウィンドウだけを `screencapture -l` で撮って閉じる。
+    /// ヘッダーの画面の記録のメニュー。本物のメニューを画面に一瞬出し、メニューのウィンドウだけを `screencapture -l` で撮って閉じる。
     /// - ディスプレイの一覧は差し替え、実機のディスプレイの型番を写さない
     /// - 撮る間はMacへ触らない。メニューは画面に出さないと描けず、操作が入るとメニューが閉じる
     /// - 画面に出すので、`KIKIGAKI_SITE_MENU=1` を添えたときだけ撮る。ほかの撮影と一緒に流したときに不意に出さない
@@ -224,8 +224,8 @@ extension AppKitTests {
         try write(content, rect: content.bounds, name: name)
     }
 
-    /// フッター。前回と同じく、自動は送らない、手動は「相談」が実行中。画面の操作は内蔵ディスプレイを記録中。
-    /// 幅は前回の撮影のウィンドウと同じ479pt。画面の操作が入った分だけ、宛先の2段が狭くなる。
+    /// フッター。前回と同じく、自動は送らない、手動は「相談」が実行中。画面は内蔵ディスプレイを記録中で、その操作はヘッダーに出る。
+    /// 幅は前回の撮影のウィンドウと同じ479pt。
     @Test func フッター() async throws {
         guard output != nil else { return }
         let width: CGFloat = 479

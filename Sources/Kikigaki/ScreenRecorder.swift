@@ -287,7 +287,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     /// 待っている間に一時停止・停止・取得不能・切り替えで世代が変わったら、開かずに戻る。
     /// 許可は `CGPreflightScreenCaptureAccess` で決めない。許可した直後の同じプロセスでは古い値を返す。
     /// 許可とディスプレイを確かめ、ストリームとフィルタを準備し終えたら、ストリームを動かす前に `started` で知らせる。
-    /// - 理由: 知らせた時点で「いま撮る」に要るものが揃っている。動かした直後に届く最初の1枚より前に、`記録を再開` の行とフッターの表示を置く
+    /// - 理由: 知らせた時点で「いま撮る」に要るものが揃っている。動かした直後に届く最初の1枚より前に、`記録を再開` の行とヘッダーの表示を置く
     /// - 一時停止からの再開も同じ順で知らせる。閉じたストリームを準備し直している間は「いま撮る」を出さない
     func start(epoch value: Int) async {
         guard let (display, generation) = current(value) else { return }

@@ -40,10 +40,10 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         let timer: Timer
     }
     private var pendingSpeakerReveals: [PendingSpeakerReveals] = []
-    private let recordingRange = Washi.label(size: 11, color: Washi.muted)
+    let recordingRange = Washi.label(size: 11, color: Washi.muted)
     var onOpenAIPane: (() -> Void)?
     var onCaptureScreen: (() -> Void)?
-    /// フッターの画面のメニューで選んだ対象。nilは「撮らない」。
+    /// ヘッダーの画面のメニューで選んだ対象。nilは「撮らない」。
     var onSelectScreen: ((ScreenDisplay?) -> Void)?
     /// メニューを開いた時点でつながっているディスプレイ。検証で差し替える。
     var connectedScreenDisplays: () -> [ScreenDisplay] = { ScreenDisplay.connected() }
@@ -63,9 +63,9 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     private let startStopButton = WashiActionButton()
     private var startStopWidth: NSLayoutConstraint?
     private var pauseWidth: NSLayoutConstraint?
-    private var headerControls: NSStackView?
+    private(set) var headerControls: NSStackView?
     private var minutesHeader: NSView?
-    private let pauseButton = WashiActionButton()
+    let pauseButton = WashiActionButton()
     private let openButton = HoverButton()
     let minutesButton = MinutesToggleButton(title: "議事録", target: nil, action: nil)
     private(set) var minutesSplit: MinutesSplitView!
@@ -75,7 +75,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     private var waitingMinutesPath: String?
     private let latestButton = HoverButton(title: "最新の発言へ ↓", target: nil, action: nil)
     private var transcriptBottom: NSLayoutConstraint?
-    private let statusChip = RecordingStatusChip()
+    let statusChip = RecordingStatusChip()
     let messageLabel = NSTextField(wrappingLabelWithString: "")
     private var handoffNotice: (text: String, failed: Bool)?
     private var noticeDismissal: DispatchWorkItem?
@@ -93,6 +93,9 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     var filterExpanded: Set<FilterRowKey> = []
     var gapRows: [FilterRowKey: TranscriptFilterGapRow] = [:]
     let filterButton = HoverButton()
+    /// 画面の記録の状態と対象。ヘッダーの絞り込みの右に置き、録音中と一時停止中だけ出す。
+    let screenButton = ScreenTargetButton()
+    private let headerSpacer = NSView()
     let filterBar = TranscriptFilterBar()
     var filterPopover: TranscriptFilterPopover?
     /// フッターの「辞書」から開く提案の一覧。開いている間は会議の更新に追従する
@@ -255,12 +258,14 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         minutesSplit.preview.update(path: minutesStore?.state.minutesPath ?? (minutesStore == nil ? waitingMinutesPath : nil),
             source: minutesStore?.state.targetSource, active: visible && window?.isVisible == true, warning: minutesStore?.warning,
             boardHeading: minutesStore?.state.boardHeading)
+        // ペインを閉じている間のAIの議事録の通知は、ボタンの朱の点で知らせる。開くと消える。
+        let unseen = minutesStore?.hasUnseenMinutes == true
+        minutesButton.hasUnseen = unseen
         minutesButton.toolTip = visible ? "議事録を隠す" : "議事録を表示"
-        minutesButton.setAccessibilityLabel(minutesButton.toolTip)
+        minutesButton.setAccessibilityLabel((unseen ? "議事録あり。" : "") + (minutesButton.toolTip ?? ""))
         minutesButton.setAccessibilityValue(visible ? "ON" : "OFF")
         minutesButton.isOn = visible
         placeMinutesButton(visible: visible)
-        compactFooter.minutesNotice.isHidden = minutesStore?.hasUnseenMinutes != true
         onMinutesVisibility?(visible)
     }
     /// 開閉ボタンはいつもウィンドウの右上に置く。閉じている間は会話ヘッダーの右端、開いている間は議事録ペインの右端。
@@ -299,6 +304,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
             for speaker in value.speakers { _ = avatars.image(for: speaker.avatar) }
         }
         compactFooter.update(value, reduceMotion: shouldReduceMotion())
+        screenButton.update(value.screenControl)
         if previous.ai?.conversation?.meetingID != value.ai?.conversation?.meetingID {
             replacementPopover?.close(); replacementPopover = nil
         } else if replacementPopover?.isShown == true {
@@ -491,6 +497,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     }
 
     private func updateHeader(width: CGFloat) {
+        // 境目の600ptは `fitRecordingRange` も使う
         let compact = width < 600
         minutesButton.showsTitle = !compact
         let value = snapshot
@@ -515,7 +522,22 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         // 状態表示から外した保存後の録音の長さは、時刻帯のホバーで読めるようにする。
         recordingRange.toolTip = recordingRange.stringValue.isEmpty || value.state != .idle ? recordingRange.stringValue
             : "\(recordingRange.stringValue)(録音 \(TranscriptRenderer.elapsed(value.elapsed)))"
+        fitRecordingRange(width: width)
         startStopButton.refreshStyle(); pauseButton.refreshStyle()
+    }
+    /// 画面の記録の操作が並ぶ録音中に収まらないときは、開始時刻から隠す。経過時間は録音の表示が出しているので、
+    /// 開始時刻は録音の表示のツールチップへ移す。画面の操作が無いときは、これまでどおり中央を省いて残す
+    /// 600pt未満でも隠す。600ptで一時停止と停止が文字付きに広がるので、収まるかだけで決めると、
+    /// 599ptで出ていた開始時刻が600ptへ広げた途端に消える
+    private func fitRecordingRange(width: CGFloat) {
+        guard let controls = headerControls else { return }
+        let views = controls.arrangedSubviews.filter { !$0.isHidden || $0 === recordingRange }
+        let required = views.filter { $0 !== headerSpacer }.map(\.fittingSize.width).reduce(0, +)
+            + controls.spacing * CGFloat(views.count - 1) + 24
+        let hide = !screenButton.isHidden && !recordingRange.stringValue.isEmpty && (width < 600 || required > width)
+        if recordingRange.isHidden != hide { recordingRange.isHidden = hide }
+        let tip = hide ? "開始 \(recordingRange.stringValue)" : nil
+        if statusChip.toolTip != tip { statusChip.toolTip = tip; statusChip.setAccessibilityHelp(tip) }
     }
     private func updateRangeLabel() {
         compactFooter.more.toolTip = handoffNotice?.text ?? "その他の操作"
@@ -723,7 +745,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         minutesButton.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "議事録")
         minutesButton.isBordered = false; minutesButton.refresh()
         minutesButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        let controls = row([Washi.logoView(size: 26), statusChip, recordingRange, speakerButton, filterButton, NSView(), pauseButton, startStopButton, openButton, minutesButton], spacing: 8)
+        let controls = row([Washi.logoView(size: 26), statusChip, recordingRange, speakerButton, filterButton, screenButton, headerSpacer, pauseButton, startStopButton, openButton, minutesButton], spacing: 8)
         headerControls = controls
         let header = column([controls, messageLabel], spacing: 8, inset: 12)
         minutesHeader = header
@@ -767,8 +789,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         compactFooter.manualSend.callback = { [weak self] in self?.onSendManualDraft?() }
         compactFooter.more.callback = { [weak self] in self?.showFooterMenu() }
         compactFooter.onShowReplacements = { [weak self] in self?.showReplacementList() }
-        compactFooter.screen.callback = { [weak self] in self?.showScreenMenu() }
-        compactFooter.minutesNotice.target = self; compactFooter.minutesNotice.action = #selector(toggleMinutes)
+        screenButton.callback = { [weak self] in self?.showScreenMenu() }
         let footer = compactFooter
         Washi.surface(footer)
         searchField.placeholderString = "会話を検索"
@@ -947,7 +968,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
                 y: compactFooter.more.bounds.maxY + menu.size.height + 6)
     }
 
-    /// フッターの画面のメニュー。「撮らない」と、開いた時点でつながっているディスプレイ。最後に選んだ対象に印を付ける。
+    /// ヘッダーの画面のメニュー。「撮らない」と、開いた時点でつながっているディスプレイ。最後に選んだ対象に印を付ける。
     /// 画面収録の許可はここでは確かめない。ディスプレイを選んで撮り始める時点で確かめる。
     func screenMenu() -> NSMenu {
         let menu = NSMenu(); menu.autoenablesItems = false
@@ -972,14 +993,15 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         }
         return menu
     }
+    /// ヘッダーのボタンの下へ開く。メニューの左上の角を指す
     func screenMenuPosition(_ menu: NSMenu) -> NSPoint {
-        NSPoint(x: 0, y: compactFooter.screen.bounds.maxY + menu.size.height + 6)
+        NSPoint(x: 0, y: screenButton.bounds.minY - 6)
     }
     private func showScreenMenu() {
         let menu = screenMenu()
-        compactFooter.screen.menuOpen = true
-        defer { compactFooter.screen.menuOpen = false }
-        compactFooter.screen.popUpMenu(menu, at: screenMenuPosition(menu))
+        screenButton.menuOpen = true
+        defer { screenButton.menuOpen = false }
+        screenButton.popUpMenu(menu, at: screenMenuPosition(menu))
     }
     @objc private func screenDisplayPressed(_ item: NSMenuItem) {
         let display = screenMenuDisplays.indices.contains(item.tag) ? screenMenuDisplays[item.tag] : nil

@@ -133,7 +133,7 @@
   - 詳細: [システム音声の取り込み](system-audio.md)
 - **画面**: 開始時に `MeetingSession.pendingScreenDisplay` へ預け、選んだディスプレイ名を専用UserDefaultsキー `KikigakiScreenCaptureDisplay` へ保存する。「撮らない」は空文字。取消では保存しない
   - 名前で覚える理由: ディスプレイの番号は再起動や接続し直しで変わりうる
-  - 録音中にフッターで替えた対象は、その会議にだけ効く。`KikigakiScreenCaptureDisplay` を書き換えず、次の開始シートの初期値はこの表の決め方のまま
+  - 録音中にヘッダーで替えた対象は、その会議にだけ効く。`KikigakiScreenCaptureDisplay` を書き換えず、次の開始シートの初期値はこの表の決め方のまま
   - ディスプレイを選んで始めたときは、名前を `KikigakiScreenCaptureLastDisplay` へも保存する。「撮らない」では書き換えない
     - 使い道: 撮らずに始めた会議で、グローバルキーで初めて入れ直す先。シートの初期値には使わない。[画面の記録](screen-capture.md) の「グローバルキー」
     - 移行: このキーがまだ無ければ、`KikigakiScreenCaptureDisplay` を上書きする前の空でない名前を移す。キーを足す前に選んだディスプレイを、更新後に「撮らない」で始めた最初の会議でも使うため

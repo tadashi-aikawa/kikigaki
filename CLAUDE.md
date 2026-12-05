@@ -37,7 +37,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `ScreenLane.swift`: 画面の行を書き起こしウィンドウの画像レーンへ割り当てる置き場と畳み方。仕様は [画面の記録](docs/screen-capture.md) の「表示」
   - `ScreenLaneLayout.swift`: 画像レーンの幅の範囲、境目のドラッグ、サムネイルの枠と縮小画像を読む大きさ。仕様は [画面の記録](docs/screen-capture.md) の「レーンの幅」
   - `ScreenLaneTransition.swift`: 画像レーンの「+N枚」「畳む」で枠を伸び縮みさせる突き合わせと進み具合、トレイの中の間隔。仕様は [画面の記録](docs/screen-capture.md) の「1つの発言に何枚もあるとき」
-  - `ScreenTarget.swift`: 録音中の画面の記録の対象、フッターの表示、`記録を停止` と `記録を再開` の行を出す判定。仕様は [画面の記録](docs/screen-capture.md) の「録音中の切り替え」
+  - `ScreenTarget.swift`: 録音中の画面の記録の対象、ヘッダーの表示、`記録を停止` と `記録を再開` の行を出す判定。仕様は [画面の記録](docs/screen-capture.md) の「録音中の切り替え」
   - `ScreenHotkey.swift`: グローバルキーで画面の記録を止めるか、どのディスプレイで入れ直すかの判定と、いま撮るキーで撮れない理由。仕様は [画面の記録](docs/screen-capture.md) の「グローバルキー」
   - `ScreenIndicator.swift`: 撮っているディスプレイに出すバッジと、切り替えた瞬間の知らせの判定と置き場。仕様は [画面の記録](docs/screen-capture.md) の「撮っている画面の印」
   - `LexicalPath.swift`: 保存先 `outputDir` の字句上の正規化。ファイルの有無を見ない。仕様は [AIへの受け渡し](docs/ai-handoff.md) の「画像の参照」
@@ -60,7 +60,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `AppleTranscriber.swift` / `SpeakerDiarizer.swift`: エンジンのラッパー
   - `StartSheet.swift`: 録音開始シート。会議ごとの話者判別・画面の記録・議事録・自動送信を `session.start` の前に決める
   - `ScreenRecorder.swift` / `WebPEncoder.swift`: 画面の記録の撮影・保存・公開。ScreenCaptureKitのストリーム、録音中の対象の差し替え、「いま撮る」、libwebpでの符号化
-  - `ScreenTargetButton.swift`: フッターの画面の記録の操作の描画
+  - `ScreenTargetButton.swift`: ヘッダーの画面の記録の操作の描画
   - `ScreenIndicatorOverlay.swift`: 撮っているディスプレイの上のバッジと知らせのパネル
   - `AIAlertPanel.swift`: AIの見逃せない知らせを最前面に出すパネルと、「あとで」で畳んだバッジ
   - `TranscriptWindow.swift` / `StatusItem.swift` / `AppDelegate.swift`
@@ -175,7 +175,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
 | [Nemotron fast128 への話者判別の切替](docs/nemotron-integration.md) | 依存、モデル、区間化、失敗の扱い、8枠、保存互換 | `SpeakerDiarizer` ・ `SpeakerRuns` ・FluidAudioを変える前 |
 | [話者判別の切替](docs/diarization-toggle.md) | 話者判別のオン・オフ、無効時の行分割 | 話者判別の有効・無効の経路を変える前 |
 | [システム音声の取り込み](docs/system-audio.md) | 開始シートの3択、出力判定、同時取り込みと混合、失敗時の扱い | 音源・混合・システム音声の許可を変える前 |
-| [画面の記録](docs/screen-capture.md) | 画面の行の形、保存とAIへの行、声以外の行の経路ごとの扱い、画像レーンの表示とレーンの幅とウィンドウの幅、撮影と保存と公開の順序、画面のスリープ、録音中の切り替え、撮っている画面の印、撮る契機の判定、無音の間の保留 | `Utterance.Kind` に触れる・声以外の行の扱いを変える・画面の撮影や画像レーン・フッターの画面の操作・撮っている画面の印を変える前 |
+| [画面の記録](docs/screen-capture.md) | 画面の行の形、保存とAIへの行、声以外の行の経路ごとの扱い、画像レーンの表示とレーンの幅とウィンドウの幅、撮影と保存と公開の順序、画面のスリープ、録音中の切り替え、撮っている画面の印、撮る契機の判定、無音の間の保留 | `Utterance.Kind` に触れる・声以外の行の扱いを変える・画面の撮影や画像レーン・ヘッダーの画面の操作・撮っている画面の印を変える前 |
 | [置換辞書](docs/replacement-dictionary.md) | 辞書ファイル、照合、当てる先、差し替え、置換箇所の印と「辞書に登録…」 | 置換辞書・行の本文ビューを変える前 |
 | [話者の手動統合](docs/speaker-mapping.md) | 統合先の指定と解除、使用枠 | 統合・枠の数え方を変える前 |
 | [小音量発話の除外](docs/audio-exclusion.md) | 除外の判定、操作、保存・コピー・AI送信への適用 | 除外の判定や適用先を変える前 |

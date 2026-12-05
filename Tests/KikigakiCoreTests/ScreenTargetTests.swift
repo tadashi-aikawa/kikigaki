@@ -1,7 +1,7 @@
 import Testing
 @testable import KikigakiCore
 
-/// 録音中の画面の記録の対象・対象の世代・フッターの表示・イベントの行。仕様は docs/screen-capture.md の「録音中の切り替え」
+/// 録音中の画面の記録の対象・対象の世代・ヘッダーの表示・イベントの行。仕様は docs/screen-capture.md の「録音中の切り替え」
 @Suite struct ScreenTargetTests {
     /// 選んで、その世代の開始を終える。
     @discardableResult
@@ -87,7 +87,7 @@ import Testing
     }
 
     @Test func 撮っている間に替えた先を始める途中で切ると記録を停止を出す() {
-        // フッターは前の対象を出したままで、利用者から見れば撮っている記録を切った。
+        // ヘッダーは前の対象を出したままで、利用者から見れば撮っている記録を切った。
         var target = ScreenTarget<String>()
         choose(&target, "EV3895")
         _ = target.select("内蔵")

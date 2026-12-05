@@ -65,7 +65,7 @@ import Testing
         var target = ScreenTarget<String>()
         started(&target, "EV3895")
         let paused = Indicator(target: target, paused: true)
-        // 一時停止中に選んだ対象は、再開から撮る。フッターは前の対象のまま。
+        // 一時停止中に選んだ対象は、再開から撮る。ヘッダーは前の対象のまま。
         _ = target.select("内蔵")
         #expect(Indicator(target: target, paused: true) == .hidden)
         let restarting = Indicator(target: target, paused: false)

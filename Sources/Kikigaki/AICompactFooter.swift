@@ -265,7 +265,6 @@ final class AIFooterManualSend: HoverButton {
 
 /// 1秒単位の更新だけ。CALayerへ連続アニメーションを登録しない。
 final class AICompactFooter: NSStackView {
-    let minutesNotice = AIFooterButton(symbol: "doc.text", label: "議事録")
     let automaticDestination = AIFooterDestination(automatic: true)
     let manualDestination = AIFooterDestination(automatic: false)
     let manualSend = AIFooterManualSend()
@@ -285,8 +284,6 @@ final class AICompactFooter: NSStackView {
     var showsReplacementsInMenu: Bool { hasReplacementSuggestions && replacements.isHidden }
     let more = AIFooterButton(symbol: "ellipsis", label: "その他の操作")
     let pin = AIFooterButton(symbol: "pin", label: "最前面に固定")
-    /// 画面の記録の状態と対象。ピンの隣に置き、録音中と一時停止中だけ出す。
-    let screen = ScreenTargetButton()
     var onSelect: ((String) -> Void)?
     private var state = SessionSnapshot()
     private var timer: Timer?
@@ -303,10 +300,6 @@ final class AICompactFooter: NSStackView {
         Washi.surface(rule, color: Washi.rule)
         rule.widthAnchor.constraint(equalToConstant: 1).isActive = true
         rule.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        minutesNotice.isHidden = true
-        minutesNotice.tint = Washi.muted
-        minutesNotice.visibleLabel = "議事録"
-        minutesNotice.setAccessibilityLabel("議事録あり。議事録を表示")
         destinations.orientation = .vertical; destinations.alignment = .leading; destinations.spacing = 2
         destinations.distribution = .fill
         destinations.heightAnchor.constraint(equalToConstant: 42).isActive = true
@@ -323,7 +316,8 @@ final class AICompactFooter: NSStackView {
         replacements.isHidden = true
         replacements.tint = Washi.muted
         replacements.callback = { [weak self] in self?.onShowReplacements?() }
-        for view in [destinations, rule, confirmation, warning, replacements, spacer, minutesNotice, screen, pin, more] { addArrangedSubview(view) }
+        // フッターは応えるものがある場所。画面の記録の操作と議事録の更新の印はヘッダーに置く。
+        for view in [destinations, rule, confirmation, warning, replacements, spacer, pin, more] { addArrangedSubview(view) }
         pin.tint = Washi.muted
         pin.setAccessibilityValue("OFF")
         pin.callback = { [weak self] in self?.togglePin() }
@@ -349,7 +343,6 @@ final class AICompactFooter: NSStackView {
     }
     func update(_ state: SessionSnapshot, reduceMotion: Bool, now: Date = Date()) {
         self.state = state
-        screen.update(state.screenControl)
         destinations.isHidden = state.ai == nil; rule.isHidden = destinations.isHidden
         spacer.isHidden = state.ai != nil
         automaticDestination.isEnabled = state.ai != nil
@@ -408,7 +401,7 @@ final class AICompactFooter: NSStackView {
         super.layout()
     }
     /// 「要判断」を足しても宛先ボタンに112ptを残せるときだけ出す。
-    /// 要返答・警告・議事録・画面の記録が並ぶ狭いウィンドウで、宛先ボタンを押し潰さないため
+    /// 要返答・警告が並ぶ狭いウィンドウで、宛先ボタンを押し潰さないため
     /// 宛先の欄の最小幅は、手動の行の宛先ボタン112ptに ▶ と間隔を足した幅
     private func updateReplacementsVisibility() {
         let others = arrangedSubviews.filter { !$0.isHidden && $0 !== replacements && $0 !== destinations && $0 !== spacer }

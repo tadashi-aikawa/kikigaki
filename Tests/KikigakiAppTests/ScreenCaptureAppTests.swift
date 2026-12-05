@@ -1026,29 +1026,25 @@ extension AppKitTests {
         #expect(chosen == [other, nil])
     }
 
-    @Test func フッターの画面の操作は録音中と一時停止中だけ出し_状態ごとに名前と色を替える() {
-        let footer = AICompactFooter()
-        var snapshot = SessionSnapshot(state: .recording)
-        footer.update(snapshot, reduceMotion: true)
-        #expect(footer.screen.isHidden)
-        snapshot.screenControl = ScreenControlState(display: .off, selected: nil, paused: false)
-        footer.update(snapshot, reduceMotion: true)
-        #expect(!footer.screen.isHidden && footer.screen.accessibilityLabel() == "画面の記録: 撮らない")
-        #expect(footer.screen.foreground == Washi.muted)
-        snapshot.screenControl = ScreenControlState(display: .on(display), selected: display, paused: false)
-        footer.update(snapshot, reduceMotion: true)
-        #expect(footer.screen.accessibilityLabel() == "画面の記録: EV3895" && footer.screen.foreground == Washi.ink)
-        snapshot.screenControl?.paused = true
-        footer.update(snapshot, reduceMotion: true)
-        #expect(footer.screen.accessibilityLabel() == "画面の記録: EV3895、一時停止中" && footer.screen.foreground == Washi.muted)
-        snapshot.screenControl = ScreenControlState(display: .failed(display), selected: display, paused: false)
-        footer.update(snapshot, reduceMotion: true)
-        #expect(footer.screen.accessibilityLabel() == "画面の記録: EV3895、記録できません" && footer.screen.foreground == Washi.red)
-        // 長い名前でも幅の上限を超えない。
+    @Test func ヘッダーの画面の操作は録音中と一時停止中だけ出し_状態ごとに色と読み上げを替える() {
+        let button = ScreenTargetButton()
+        button.update(nil)
+        #expect(button.isHidden)
+        button.update(ScreenControlState(display: .off, selected: nil, paused: false))
+        #expect(!button.isHidden && button.accessibilityLabel() == "画面の記録: 撮らない" && button.toolTip == "画面の記録: 撮らない")
+        #expect(button.foreground == Washi.muted)
+        button.update(ScreenControlState(display: .on(display), selected: display, paused: false))
+        #expect(button.accessibilityLabel() == "画面の記録: EV3895" && button.foreground == Washi.ink)
+        let width = button.intrinsicContentSize.width
+        button.update(ScreenControlState(display: .on(display), selected: display, paused: true))
+        #expect(button.accessibilityLabel() == "画面の記録: EV3895、一時停止中" && button.foreground == Washi.muted)
+        button.update(ScreenControlState(display: .failed(display), selected: display, paused: false))
+        #expect(button.accessibilityLabel() == "画面の記録: EV3895、記録できません" && button.foreground == Washi.red)
+        // 名前は描かないので、長い名前でも幅を変えない。名前はツールチップで読める
         let long = ScreenDisplay(id: 3, name: "Built-in Retina Display (Sidecar 2)", points: CGSize(width: 1, height: 1), menuBarFraction: 0)
-        snapshot.screenControl = ScreenControlState(display: .on(long), selected: long, paused: false)
-        footer.update(snapshot, reduceMotion: true)
-        #expect(footer.screen.intrinsicContentSize.width == ScreenTargetButton.maximumWidth)
+        button.update(ScreenControlState(display: .on(long), selected: long, paused: false))
+        #expect(button.intrinsicContentSize.width == width && width == ScreenTargetButton.width)
+        #expect(button.toolTip == "画面の記録: Built-in Retina Display (Sidecar 2)")
     }
 
     // MARK: - 録音中の切り替え
@@ -1073,7 +1069,7 @@ extension AppKitTests {
         recorder.observeForTesting(try image(0.2), label: "撮る前")
         #expect(recorder.pendingForTesting == 0)
         session.selectScreen(display)
-        // 選んだ時点ではフッターを替えない。撮影を始められた時点で替える。
+        // 選んだ時点ではヘッダーの表示を替えない。撮影を始められた時点で替える。
         #expect(session.snapshot.screenControl?.display == .off && session.snapshot.screenControl?.selected == display)
         await session.waitScreenOperationsForTesting()
         #expect(session.snapshot.screenControl?.display == .on(display) && session.snapshot.canCaptureScreenNow)
@@ -1117,7 +1113,7 @@ extension AppKitTests {
         recorder.observeForTesting(try image(0.2), label: "EV3895 · 前")
         await wait { session.screenEntriesForTesting.count == 1 }
         session.selectScreen(nil)
-        // 「撮らない」はその場で止め、フッターもその場で替える。
+        // 「撮らない」はその場で止め、ヘッダーの表示もその場で替える。
         #expect(session.snapshot.screenControl?.display == .off && !session.snapshot.canCaptureScreenNow)
         recorder.observeForTesting(try image(0.8), label: "切った後")
         #expect(recorder.pendingForTesting == 0)
@@ -1180,7 +1176,7 @@ extension AppKitTests {
         session.togglePause()
         session.selectScreen(other)
         await session.waitScreenOperationsForTesting()
-        // 一時停止中は撮り始めない。フッターは前の対象の一時停止のまま。
+        // 一時停止中は撮り始めない。ヘッダーは前の対象の一時停止のまま。
         #expect(started == ["EV3895"])
         #expect(session.snapshot.screenControl == ScreenControlState(display: .on(display), selected: other, paused: true))
         recorder.observeForTesting(try image(0.2), label: "休憩中")
@@ -1238,7 +1234,7 @@ extension AppKitTests {
         #expect(session.toggleScreenCapture(hotkey: hotkey))
         await session.waitScreenOperationsForTesting()
         #expect(started == ["EV3895"])
-        // 撮らずに始めて初めて撮り始めたときは、フッターと同じく行を出さない。
+        // 撮らずに始めて初めて撮り始めたときは、ヘッダーで選んだときと同じく行を出さない。
         #expect(session.entriesForTesting.isEmpty)
         var fallback: [String] = []
         let (main, _, _) = recordingWithoutScreen(try directory()) { fallback.append($0.name); return nil }
@@ -1283,11 +1279,11 @@ extension AppKitTests {
         session.selectScreen(display)
         await session.waitScreenOperationsForTesting()
         #expect(session.captureScreenNow(hotkey: hotkey))
-        // 受け付けた時点で知らせる。撮った1枚はフッターの「いま撮る」と同じく行として公開する。
+        // 受け付けた時点で知らせる。撮った1枚はメニューの「いま撮る」と同じく行として公開する。
         #expect(captured == 1)
         await wait { session.screenEntriesForTesting.count == 1 && recorder.pendingForTesting == 0 }
         #expect(shots == ["EV3895"])
-        // 一時停止中はフッターのメニューにも「いま撮る」を出さない。
+        // 一時停止中はヘッダーのメニューにも「いま撮る」を出さない。
         session.togglePause()
         #expect(!session.captureScreenNow(hotkey: hotkey))
         #expect(captured == 1 && shots == ["EV3895"])
@@ -1307,7 +1303,7 @@ extension AppKitTests {
         await session.waitScreenOperationsForTesting()
         await wait { session.snapshot.screenControl?.display == .failed(display) }
         allowed = true
-        // 撮り直しを頼んだ直後、始められる前にもう一度押す。フッターはまだ撮れないままだが、止める向きにする。
+        // 撮り直しを頼んだ直後、始められる前にもう一度押す。ヘッダーはまだ撮れないままだが、止める向きにする。
         #expect(session.toggleScreenCapture(hotkey: hotkey))
         #expect(session.toggleScreenCapture(hotkey: hotkey))
         await session.waitScreenOperationsForTesting()

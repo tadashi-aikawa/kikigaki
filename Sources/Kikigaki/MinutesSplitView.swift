@@ -86,6 +86,21 @@ final class MinutesToggleButton: HoverButton {
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     var isOn = false { didSet { if isOn != oldValue { refresh() } } }
     var showsTitle = true { didSet { if showsTitle != oldValue { refresh() } } }
+    /// ペインを閉じている間にAIが議事録を通知した印。アイコンの右上に朱の点を描く。
+    /// ペインを閉じて会話に集中している間に、議事録の更新へ気づくただ1つの手段。音や前面化はしない
+    var hasUnseen = false { didSet { if hasUnseen != oldValue { needsDisplay = true } } }
+    /// 点の枠。テストと描画の共通の入口。アイコンの右上の角に中心を置く
+    /// アイコンだけのボタンは幅がアイコンと同じなので、抜きの縁までボタンの内側へ寄せる
+    var unseenDotFrame: NSRect? {
+        guard hasUnseen, let cell, image != nil else { return nil }
+        let icon = cell.imageRect(forBounds: bounds)
+        let size: CGFloat = 7, halo = Self.unseenDotHalo
+        let x = min(icon.maxX - size / 2 - 1, bounds.maxX - size - halo)
+        let y = isFlipped ? max(icon.minY - size / 2 + 1, bounds.minY + halo)
+                          : min(icon.maxY - size / 2 - 1, bounds.maxY - size - halo)
+        return NSRect(x: x, y: y, width: size, height: size)
+    }
+    static let unseenDotHalo: CGFloat = 1.5
     private lazy var onWidth = widthAnchor.constraint(equalToConstant: 32)
     func refresh() {
         let titled = showsTitle && !isOn
@@ -103,6 +118,11 @@ final class MinutesToggleButton: HoverButton {
             if isHovered || isHighlighted { Washi.muted.withAlphaComponent(isHighlighted ? 0.22 : 0.12).setFill(); path.fill() }
         }
         super.draw(dirtyRect)
+        // 点の周りをヘッダーの背景の色で抜き、アイコンの線と重ねても点の形が読めるようにする
+        if let dot = unseenDotFrame {
+            Washi.shade.setFill(); NSBezierPath(ovalIn: dot.insetBy(dx: -Self.unseenDotHalo, dy: -Self.unseenDotHalo)).fill()
+            Washi.red.setFill(); NSBezierPath(ovalIn: dot).fill()
+        }
     }
 }
 

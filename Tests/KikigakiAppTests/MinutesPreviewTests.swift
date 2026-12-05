@@ -201,9 +201,17 @@ extension AppKitTests {
         try AIFileStore(root: root).write(AIJSON.encode(notification), to: [".kikigaki-context", store.meetingID.uuidString, "ai", "inbox", notification.filename])
         store.scan(questions: conversation.questions)
         #expect(store.hasUnseenMinutes)
+        // ペインを閉じている間の通知は、ヘッダーの議事録ボタンの朱の点で知らせる。フッターには出さない
+        let button = controller.minutesButton
+        #expect(button.hasUnseen && button.window === window && !button.isHiddenOrHasHiddenAncestor)
+        let dot = try #require(button.unseenDotFrame)
+        #expect(button.bounds.contains(dot))
+        #expect(button.accessibilityLabel() == "議事録あり。議事録を表示")
+        #expect(!controller.compactFooter.arrangedSubviews.contains { $0.accessibilityLabel()?.contains("議事録") == true })
         try capture("06-minutes-notice")
         controller.toggleMinutes(); #expect(controller.minutesSplit.isPreviewVisible)
         #expect(!store.hasUnseenMinutes)
+        #expect(!button.hasUnseen && button.unseenDotFrame == nil && button.accessibilityLabel() == "議事録を隠す")
         #expect(MinutesLayout.load(defaults).visible)
     }
 }

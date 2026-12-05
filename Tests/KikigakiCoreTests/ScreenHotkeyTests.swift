@@ -56,7 +56,7 @@ import Testing
         return target
     }
 
-    @Test func フッターのメニューに_いま撮る_が出ている場面だけ撮る() {
+    @Test func ヘッダーのメニューに_いま撮る_が出ている場面だけ撮る() {
         #expect(check(capturing()) == nil)
         // 撮影側に撮影に要るものが揃っていなければ、撮り始めるのを待つ間と同じに断る。
         #expect(check(capturing(), ready: false) == .starting)
