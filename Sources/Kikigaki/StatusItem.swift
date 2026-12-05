@@ -15,13 +15,11 @@ final class StatusItem {
 
     // バンドル済みのアイコンを共有する。毎秒の経過更新でディスクから読み直さない。
     private static let owlIcon: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "kikigaki", withExtension: "icns"),
-              let image = NSImage(contentsOf: url) else { return nil }
-        image.size = NSSize(width: 18, height: 18)
-        image.isTemplate = false
-        image.accessibilityDescription = "KIKIGAKI 待機中"
-        return image
+        guard let url = Bundle.main.url(forResource: "kikigaki", withExtension: "icns") else { return nil }
+        return NSImage(contentsOf: url)
     }()
+    // 状態ごとに一度だけ組む。毎秒の経過更新で同じ画像を作り直さない。
+    private static var stateIcons: [RecordingState: NSImage] = [:]
 
     var onStartStop: (() -> Void)?
     var onPauseResume: (() -> Void)?
@@ -99,7 +97,13 @@ final class StatusItem {
         pauseResumeItem.title = state.pauseResumeTitle
         pauseResumeItem.isEnabled = state.canPauseOrResume && !transcribingFile
         item.button?.image = Self.icon(for: state)
-        item.button?.toolTip = "KIKIGAKI \(label)"
+        if let button = item.button { Self.describe(button, label: label) }
+    }
+
+    /// 画像の説明は録音の状態だけを持つ。書き起こし中・仕上げ中もツールチップと同じ状態を読み上げる
+    static func describe(_ button: NSButton, label: String) {
+        button.toolTip = "KIKIGAKI \(label)"
+        button.setAccessibilityLabel("KIKIGAKI \(label)")
     }
 
     @objc private func startStop() { onStartStop?() }
@@ -118,9 +122,15 @@ final class StatusItem {
     @objc private func openDictionaryFile() { onOpenDictionaryFile?() }
 
     private static func icon(for state: RecordingState) -> NSImage? {
-        // 待機中は採用ロゴ。動作中は録音・一時停止などの状態を優先する。
+        // どの状態でも採用ロゴを出し、動作中は右下のバッジで状態を示す。仕様は docs/logo.md
+        // 記号だけに替えると、録音中にKIKIGAKIのアイコンが消えたように見える。
         // swift run など .app 外での実行には従来のシンボルを残す。
-        if state == .idle, let owlIcon { return owlIcon }
+        if let owlIcon {
+            if let cached = stateIcons[state] { return cached }
+            let image = owlStatusIcon(owl: owlIcon, state: state)
+            stateIcons[state] = image
+            return image
+        }
         let name: String
         switch state {
         case .idle: name = "waveform"
@@ -130,6 +140,56 @@ final class StatusItem {
         }
         let image = NSImage(systemSymbolName: name, accessibilityDescription: "KIKIGAKI \(state.statusLabel)")
         image?.isTemplate = true
+        return image
+    }
+
+    /// メニューバーの1枠に収まるキャンバス。フクロウは中央の18ptで、待機中の見た目と位置を変えない
+    /// `NSStatusBar.system.thickness` は22ptで、squareLengthのボタンの画像の枠も22pt四方。ノッチ付きの画面で実測した。
+    /// 枠が22ptを割ると、scaleProportionallyDown でフクロウごと縮む
+    static let canvasSize = NSSize(width: 22, height: 22)
+    static let owlRect = NSRect(x: 2, y: 2, width: 18, height: 18)
+    /// 右下のバッジ。フクロウの角に重ね、キャンバスの端まで寄せる
+    static let badgeRect = NSRect(x: 13, y: 0, width: 9, height: 9)
+    /// バッジの周りをフクロウから抜く幅。メニューバーの背景の色は壁紙で変わるので、色で縁取らず透明に抜く
+    static let badgeGap: CGFloat = 1.5
+
+    /// フクロウに状態のバッジを重ねた画像。録音中は赤い点、一時停止中は‖を抜いた丸、準備中・保存中は輪
+    /// 描画時に呼ばれるハンドラで描き、メニューバーのライト・ダークに合わせて色を解決する
+    static func owlStatusIcon(owl: NSImage, state: RecordingState) -> NSImage {
+        let image = NSImage(size: canvasSize, flipped: false) { _ in
+            owl.draw(in: owlRect, from: .zero, operation: .sourceOver, fraction: 1)
+            guard state != .idle, let context = NSGraphicsContext.current else { return true }
+            context.saveGraphicsState()
+            context.compositingOperation = .destinationOut
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: badgeRect.insetBy(dx: -badgeGap, dy: -badgeGap)).fill()
+            context.restoreGraphicsState()
+            switch state {
+            case .recording:
+                NSColor.systemRed.setFill()
+                NSBezierPath(ovalIn: badgeRect).fill()
+            case .paused:
+                NSColor.labelColor.setFill()
+                NSBezierPath(ovalIn: badgeRect).fill()
+                // 2本の棒を透明に抜くため .destinationOut を指定する。
+                // 抜く量は塗りの不透明度で決まる。文字色は半透明なので、不透明な色に替えてから抜く
+                NSColor.black.setFill()
+                let barHeight = badgeRect.height - 4.4
+                for x in [badgeRect.midX - 2.2, badgeRect.midX + 0.7] {
+                    NSRect(x: x, y: badgeRect.midY - barHeight / 2, width: 1.5, height: barHeight).fill(using: .destinationOut)
+                }
+            case .preparing, .finishing:
+                NSColor.labelColor.setStroke()
+                let ring = NSBezierPath(ovalIn: badgeRect.insetBy(dx: 1, dy: 1))
+                ring.lineWidth = 1.6
+                ring.stroke()
+            case .idle:
+                break
+            }
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "KIKIGAKI \(state.statusLabel)"
         return image
     }
 }
