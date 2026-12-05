@@ -68,6 +68,8 @@ public enum AIMarkdown {
             generations[participant.profileSlot] = max(generations[participant.profileSlot] ?? 1, participant.sessionGeneration)
         }
         var lines = ["## AIとのやりとり"]
+        let applied = conversation.replacementSuggestions.isEmpty
+            ? [] : Set(conversation.appliedReplacementSuggestions.map(\.event.eventID))
         for question in conversation.questions {
             let request = question.request
             let envelope = request.envelope
@@ -90,6 +92,12 @@ public enum AIMarkdown {
             for event in conversation.speakerAssignments where event.requestID == request.id {
                 let confidence = event.isLowConfidence ? "確度: 低、" : ""
                 lines.append("- 話者の割当: \(event.slot) → \(oneLine(event.name))(\(confidence)根拠: \(oneLine(event.evidence)))")
+            }
+            for suggestion in conversation.replacementSuggestions where suggestion.event.requestID == request.id {
+                let event = suggestion.event
+                // 返事の行が出ない依頼の提案は本文に当てていないので、「この会議だけ」と書かない
+                let label = suggestion.decision == .pending && !applied.contains(event.eventID) ? "当てていない" : suggestion.label
+                lines.append("- 辞書の提案: \(event.misheard) → \(event.correct)(\(label)、根拠: \(oneLine(event.evidence.trimmingCharacters(in: .whitespacesAndNewlines))))")
             }
             if let accepted = question.acceptance { lines.append("- 受領: " + date(accepted.recordedAt, timeZone: timeZone)) }
             if let result = question.result {

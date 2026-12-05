@@ -253,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Self.log("辞書に登録した")
             self?.applyDictionary(dictionary)
         }
+        window.onDecideReplacement = { [weak self] eventID, decision in self?.decideReplacement(eventID, decision) }
         window.onSubmitTyped = { session.submitTyped($0, images: $1) }
         window.onSelectMinutes = { try session.selectMinutes($0) }
         window.onSpeakerMappingChange = { session.setSpeakerMapping(source: $0, target: $1) }
@@ -717,6 +718,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             Self.log("辞書の読み込みに失敗: \(error)")
             showAlert("辞書ファイルを読み込めません", detail: "\(Self.dictionaryPath().path)\n\(error)")
+        }
+    }
+
+    /// AIの置換辞書の提案への決定。「登録」は先に辞書ファイルへ書き、書けたら決定を残す。
+    /// 先に辞書を差し替えるので、提案中の組が辞書の組へ入れ替わるだけで、表示中の会議の文字は戻らない。
+    /// 仕様は docs/ai-participant.md の「置換辞書の提案」
+    private func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision) {
+        guard let session, let suggestion = session.replacementSuggestion(eventID), suggestion.decision == .pending else { return }
+        let event = suggestion.event
+        var decision = decision
+        // 辞書ファイルに同じ組が既にある。手で登録したか、前の「登録」で書けた後に決定だけを保存できなかった。
+        // 却下として残すと、却下の表示のまま次の会議でも置き換わるので、登録として残す
+        // 判定はファイルを読み直して行い、読んだ辞書を当てる。エディタで足した組も消した組も、再読込を待たずに見る。
+        // 読めなければ登録済みか分からないので、却下を残さない
+        if decision == .rejected {
+            let file: ReplacementDictionary
+            do { file = try ReplacementDictionaryFile.load(from: Self.dictionaryPath()) }
+            catch {
+                Self.log("却下の前に辞書ファイルを読めません: \(error)")
+                showAlert("提案を却下できません", detail: "辞書ファイルを読み込めません。\n\(Self.dictionaryPath().path)\n\(error)")
+                return
+            }
+            applyDictionary(file)
+        }
+        if decision == .rejected, session.fileDictionary.word(for: event.misheard) == event.correct {
+            decision = .registered
+            showAlert("辞書ファイルに登録済みです",
+                      detail: "「\(event.misheard)」は「\(event.correct)」の聞き違いとして辞書ファイルにあります。取り消すときは辞書ファイルを直してください")
+        } else if decision == .registered {
+            do {
+                let dictionary = try ReplacementDictionaryFile.register(variant: event.misheard, to: event.correct, at: Self.dictionaryPath())
+                Self.log("AIの提案を辞書に登録した")
+                applyDictionary(dictionary)
+            } catch let ReplacementDictionaryFile.FileError.alreadyRegistered(_, word) where word == event.correct {
+                // 提案の後に手で同じ組を登録していた。辞書を読み直して当ててから、登録済みとして残す。
+                // 読めなければ辞書の組を当てられず本文が戻るので、決定を残さない
+                do { applyDictionary(try ReplacementDictionaryFile.load(from: Self.dictionaryPath())) }
+                catch {
+                    Self.log("登録済みの辞書ファイルを読めません: \(error)")
+                    showAlert("辞書ファイルを読み込めません", detail: "\(Self.dictionaryPath().path)\n\(error)")
+                    return
+                }
+            } catch {
+                Self.log("AIの提案を辞書に登録できません: \(error)")
+                showAlert("辞書に登録できません", detail: (error as? CustomStringConvertible)?.description ?? "\(error)")
+                return
+            }
+        }
+        do { try session.decideReplacement(eventID, decision) }
+        catch {
+            Self.log("AIの提案の決定を保存できません: \(error)")
+            showAlert("提案の決定を保存できません", detail: decision == .registered
+                ? "辞書ファイルへの登録は済んでいます。提案は「この会議だけ」のまま残ります"
+                : (error as? CustomStringConvertible)?.description ?? "\(error)")
         }
     }
 

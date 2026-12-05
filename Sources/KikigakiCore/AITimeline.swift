@@ -175,6 +175,9 @@ public enum AITimeline {
         return Int(max(0, interval))
     }
 
+    /// 返事の行を出す依頼か。置換辞書の提案はこの行の下に並ぶので、行の出ない依頼の提案は会議に当てない
+    public static func showsReply(_ question: AIQuestion) -> Bool { replyKind(question) != nil }
+
     private static func replyKind(_ question: AIQuestion) -> Kind? {
         // 取消後に届いた失敗は状態がcancelledのまま残るので、結果の種類も見る。
         if question.state == .failed || question.result?.kind == .failed {

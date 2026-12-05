@@ -619,15 +619,20 @@ final class StartSheet: NSObject, NSTextViewDelegate {
             item.tag = profile.slot
             let title = NSMutableAttributedString(string: profile.name,
                 attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
-            if profile.identifySpeakers {
+            let chips = (profile.identifySpeakers ? [SpeakerEstimationChip.text] : [])
+                + (profile.suggestReplacements ? [SpeakerEstimationChip.replacementText] : [])
+            if !chips.isEmpty {
                 // 名前だけを先に縮め、一覧でも札を欠かさない。標準メニューの選択操作はそのまま使う。
                 let name = SpeakerEstimationChip.truncated(profile.name, font: .systemFont(ofSize: 13, weight: .semibold),
-                    width: 440 - SpeakerEstimationChip.size.width - 6)
+                    width: 440 - chips.map { SpeakerEstimationChip.size($0).width + 6 }.reduce(0, +))
                 title.mutableString.setString(name)
-                title.append(NSAttributedString(string: "  "))
-                title.append(SpeakerEstimationChip.attachment(for: item))
-                item.setAccessibilityLabel(profile.name + " 話者名を推定 " + Self.meta(profile))
-                item.toolTip = profile.name + " 話者名を推定"
+                for chip in chips {
+                    title.append(NSAttributedString(string: "  "))
+                    title.append(SpeakerEstimationChip.attachment(for: item, text: chip))
+                }
+                let spoken = (profile.identifySpeakers ? " 話者名を推定" : "") + (profile.suggestReplacements ? " 置換辞書を提案" : "")
+                item.setAccessibilityLabel(profile.name + spoken + " " + Self.meta(profile))
+                item.toolTip = profile.name + spoken
             }
             title.append(NSAttributedString(string: "\n" + Self.meta(profile), attributes: [
                 .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))

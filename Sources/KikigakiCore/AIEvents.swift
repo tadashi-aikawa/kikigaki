@@ -275,12 +275,17 @@ public struct AIConversation: Codable, Equatable, Sendable {
     public private(set) var speakerNames: SpeakerNames?
     public private(set) var speakerAssignments: [AISpeakerEvent] = []
     public private(set) var processedSpeakerIDs: Set<String> = []
+    /// AIが提案した置換辞書の組と人の決定。取り込んだ順。仕様は docs/ai-participant.md の「置換辞書の提案」
+    public private(set) var replacementSuggestions: [AIReplacementSuggestion] = []
+    /// 取り込みで弾いた提案も含め、読み終えたイベント。再走査で同じファイルを読み直さない
+    public private(set) var processedReplacementIDs: Set<String> = []
     private var nextEventOrder = 1
     public init(meetingID: UUID) { self.meetingID = meetingID; schemaVersion = 1 }
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version", meetingID = "meeting_id", questions, nextEventOrder = "next_event_order"
         case speakerNames, speakerAssignments, processedSpeakerIDs
+        case replacementSuggestions, processedReplacementIDs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -292,6 +297,8 @@ public struct AIConversation: Codable, Equatable, Sendable {
         speakerNames = try container.decodeIfPresent(SpeakerNames.self, forKey: .speakerNames)
         speakerAssignments = try container.decodeIfPresent([AISpeakerEvent].self, forKey: .speakerAssignments) ?? []
         processedSpeakerIDs = try container.decodeIfPresent(Set<String>.self, forKey: .processedSpeakerIDs) ?? []
+        replacementSuggestions = try container.decodeIfPresent([AIReplacementSuggestion].self, forKey: .replacementSuggestions) ?? []
+        processedReplacementIDs = try container.decodeIfPresent(Set<String>.self, forKey: .processedReplacementIDs) ?? []
         guard schemaVersion == 1, nextEventOrder > 0 else { throw AIError.invalid("conversation version/order") }
         var ids = Set<UUID>(), orders = Set<Int>()
         for (index, question) in questions.enumerated() {
@@ -340,6 +347,16 @@ public struct AIConversation: Codable, Equatable, Sendable {
                   processedSpeakerIDs.contains(event.eventID), speakerIDs.insert(event.eventID).inserted else { throw AIError.mismatch }
             try event.validate(for: request)
         }
+        var replacementIDs = Set<String>(), misheard = Set<String>()
+        for suggestion in replacementSuggestions {
+            let event = suggestion.event
+            guard let request = questions.first(where: { $0.request.id == event.requestID })?.request,
+                  request.envelope.participant.participantName == suggestion.participant,
+                  processedReplacementIDs.contains(event.eventID), replacementIDs.insert(event.eventID).inserted,
+                  misheard.insert(event.misheard).inserted else { throw AIError.mismatch }
+            try event.validate(for: request)
+            try suggestion.validate()
+        }
         for attribution in speakerNames?.attributions.values ?? Dictionary<Int, SpeakerAttribution>().values {
             guard speakerAssignments.contains(attribution.event),
                   questions.first(where: { $0.request.id == attribution.event.requestID })?.request.envelope.participant.participantName
@@ -354,6 +371,22 @@ public struct AIConversation: Codable, Equatable, Sendable {
         try event.validate(for: request)
         guard processedSpeakerIDs.insert(event.eventID).inserted else { return }
         if let names { speakerNames = names; speakerAssignments.append(event) }
+    }
+
+    /// 読み終えた提案を記録する。`accepted` がfalseなら取り込まずに読み終えた印だけを付ける。
+    public mutating func recordReplacement(_ event: AIReplacementEvent, accepted: Bool) throws {
+        guard let request = questions.first(where: { $0.request.id == event.requestID })?.request else { throw AIError.mismatch }
+        try event.validate(for: request)
+        guard processedReplacementIDs.insert(event.eventID).inserted else { return }
+        guard accepted else { return }
+        guard !replacementSuggestions.contains(where: { $0.event.misheard == event.misheard }) else { throw AIError.conflict }
+        replacementSuggestions.append(.init(event: event, participant: request.envelope.participant.participantName))
+    }
+
+    /// 人の決定。提案中のものだけを決められ、決めた後は戻さない。
+    public mutating func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision, at date: Date) throws {
+        guard let index = replacementSuggestions.firstIndex(where: { $0.event.eventID == eventID }) else { throw AIError.mismatch }
+        try replacementSuggestions[index].decide(decision, at: date)
     }
 
     public mutating func append(_ request: AIRequest) throws {

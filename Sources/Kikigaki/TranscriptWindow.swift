@@ -8,6 +8,8 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     var onRegisterReplacement: ((String, String) throws -> Void)?
     /// 登録のシートで正しい語の候補に出す、辞書の正しい語
     var dictionaryWords: [String] = []
+    /// AIの置換辞書の提案への「登録」「却下」。イベントIDと決定を渡す。仕様は docs/ai-participant.md の「置換辞書の提案」
+    var onDecideReplacement: ((String, AIReplacementSuggestion.Decision) -> Void)?
     var onSubmitTyped: ((String, [TypedImageDraft]) -> Bool)?
     let typedEntry = TypedEntryField()
     var onStartStop: (() -> Void)?
@@ -873,6 +875,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
             reply.updateAvatar(store: avatars)
             reply.onReply = { [weak self] in self?.onAskAI?(id) }
             reply.onResolve = { [weak self] in self?.onResolveAI?(id) }
+            reply.onDecideReplacement = { [weak self] eventID, decision in self?.onDecideReplacement?(eventID, decision) }
             reply.onCancel = { [weak self] in self?.onCancelAI?(id) }
             reply.onRetry = { [weak self] in self?.onResendAI?(id) }
             reply.onResize = { [weak self, weak reply] in

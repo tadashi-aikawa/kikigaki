@@ -213,6 +213,7 @@ autoSendPhrases = ["アバンティ", "アヴァンティ"]
 | `notifyBanner` | 人が待つ返事だけ | 返事が届いたときのOSの通知。本文は返事の冒頭。判定は `notifySound` と同じ |
 | `allowWork` | `true` | 送信シートの「作業を許可する」の初期値 |
 | `identifySpeakers` | `false` | 送信に話者名の割当を同梱する。詳細は [AI参加者の設計](ai-participant.md#話者名の割当) |
+| `suggestReplacements` | `false` | 送信に置換辞書の提案の依頼を同梱する。詳細は [AI参加者の設計](ai-participant.md#置換辞書の提案) |
 | `autoStart` | `false` | 録音開始シートの自動送信の宛先の既定にする。配列全体で1つまで。`board` を指定しない宛先は `initialPrompt` が必要 |
 | `initialPrompt` | 空 | 手動・自動実行シートと録音開始シートのプロンプト初期値 |
 | `autoIntervalMinutes` | `3` | 自動送信の間隔。1〜120分 |

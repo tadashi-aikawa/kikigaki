@@ -415,6 +415,13 @@ final class AIReplyRow: NSView, AITimelineRowView {
     var onCancel: (() -> Void)?
     var onRetry: (() -> Void)?
     var onResize: (() -> Void)?
+    /// 置換辞書の提案への決定。行は会議の記録を変えず、決定を呼び手へ渡すだけ
+    var onDecideReplacement: ((String, AIReplacementSuggestion.Decision) -> Void)? {
+        get { replacements.onDecide } set { replacements.onDecide = newValue }
+    }
+    /// この依頼でAIが返した置換辞書の提案。返事待ちでも、返事の前に届いた分を出す
+    let replacements = AIReplacementListView()
+    private var measuredReplacements: CGFloat = 0
     /// 到着の点灯を終えて本文へ入れ替え、行が伸びたとき。利用者の操作ではないので末尾追従を保つ。
     var onArrivalEnd: (() -> Void)?
     private let avatar = AvatarView()
@@ -480,6 +487,7 @@ final class AIReplyRow: NSView, AITimelineRowView {
         footer.textScale = scale; quote.textScale = scale
         markdownBody.setTextScale(scale)
         progressView.setTextScale(scale)
+        replacements.setTextScale(scale)
         measuredBody = 0
         needsLayout = true
     }
@@ -548,7 +556,7 @@ final class AIReplyRow: NSView, AITimelineRowView {
         quote.onToggle = { [weak self] in self?.onResize?() }
         for view in [avatar, nameLabel, chip, timeLabel, durationLabel, pill, quoteRule, quote, markdownBody,
                      progressView, footer, confirmationMark, notes, failureLabel, replyAction, cancelAction,
-                     retryAction, resolveAction, answerLabel] { addSubview(view) }
+                     retryAction, resolveAction, answerLabel, replacements] { addSubview(view) }
         answerLabel.lineBreakMode = .byTruncatingTail
         answerLabel.isSelectable = true
         update(item, state: state)
@@ -599,6 +607,9 @@ final class AIReplyRow: NSView, AITimelineRowView {
                 .font: NSFont.systemFont(ofSize: 12 * textScale), .foregroundColor: Washi.muted
             ])
         }
+        // 決定は会議の記録だけが持つ。読み取り専用の会議では状態だけを出す
+        replacements.update(state.conversation?.replacementSuggestions.filter { $0.event.requestID == item.requestID } ?? [],
+                            editable: !state.readOnly)
         updateVisibility()
         if widthChanged { measuredBody = 0 }
         needsDisplay = true; needsLayout = true
@@ -629,6 +640,8 @@ final class AIReplyRow: NSView, AITimelineRowView {
         replyAction.isHidden = failure || !item.needsAnswer || state.readOnly || !state.canAsk || isShowingArrival
         resolveAction.isHidden = replyAction.isHidden
         answerLabel.isHidden = failure || answerLabel.stringValue.isEmpty
+        // 失敗の行にも出す。提案は会議に当たっているので、却下できる場所を消さない
+        replacements.isHidden = replacements.isEmpty
         cancelAction.isHidden = failure || !isWaiting || state.readOnly || isShowingArrival
         // 幅で落とした塊に関係なく、読み上げには全部入りの表記を渡す。
         let spoken = model.map { "、" + $0.text } ?? ""
@@ -646,10 +659,11 @@ final class AIReplyRow: NSView, AITimelineRowView {
     }
 
     func height(for width: CGFloat) -> CGFloat {
+        measuredReplacements = replacements.isHidden ? 0 : replacements.height() + 6 * textScale
         if isFailure {
-            guard isReturnedFailure else { return 34 * textScale }
+            guard isReturnedFailure else { return 34 * textScale + measuredReplacements }
             measuredBody = measureMarkdown(bodyWidth(width))
-            return 34 * textScale + measuredBody + 8
+            return 34 * textScale + measuredBody + 8 + measuredReplacements
         }
         let bodyWidth = bodyWidth(width)
         measuredQuote = item.question.isEmpty ? 0 : quote.height(for: bodyWidth - 12) + 8
@@ -661,7 +675,8 @@ final class AIReplyRow: NSView, AITimelineRowView {
         measuredAnswer = answerLabel.isHidden ? 0 : 22 * textScale
         // 取消は進行文と同じ行の右端へ寄せる。バーの8ptとステージ名の14ptを確保する。
         let actions = replyAction.isHidden ? 0.0 : (wrapsActions(for: width) ? 60 : 30) * textScale
-        return bodyTop(for: width) + measuredQuote + max(20 * textScale, measuredBody) + measuredAnswer + measuredFooter + measuredNotes + actions + 9
+        return bodyTop(for: width) + measuredQuote + max(20 * textScale, measuredBody) + measuredAnswer + measuredFooter + measuredNotes
+            + measuredReplacements + actions + 9
     }
 
     override func layout() {
@@ -681,6 +696,9 @@ final class AIReplyRow: NSView, AITimelineRowView {
                 markdownBody.frame = NSRect(x: bodyX, y: 34 * textScale, width: bodyWidth(bounds.width),
                                             height: max(20, measuredBody))
             }
+            let top = 34 * textScale + (isReturnedFailure ? measuredBody + 8 : 0)
+            replacements.frame = NSRect(x: bodyX, y: top, width: bodyWidth(bounds.width),
+                                        height: max(0, measuredReplacements - 6 * textScale))
             return
         }
         avatar.frame = NSRect(x: 20, y: 8, width: 25 * textScale, height: 26 * textScale)
@@ -724,12 +742,14 @@ final class AIReplyRow: NSView, AITimelineRowView {
         footer.frame = NSRect(x: bodyX, y: contentBottom, width: bodyWidth, height: AIModelFooter.height * textScale)
         notes.frame = NSRect(x: bodyX, y: contentBottom + measuredFooter + 6,
                              width: bodyWidth, height: max(0, measuredNotes - 6))
+        replacements.frame = NSRect(x: bodyX, y: contentBottom + measuredFooter + measuredNotes + 6 * textScale,
+                                    width: bodyWidth, height: max(0, measuredReplacements - 6 * textScale))
         if !cancelAction.isHidden {
             let width = cancelAction.measuredWidth
             cancelAction.frame = NSRect(x: bounds.width - 20 - width, y: bodyY - 2, width: width, height: 24 * textScale)
         }
         if !replyAction.isHidden {
-            replyAction.frame = NSRect(x: bodyX, y: contentBottom + measuredFooter + measuredNotes + 4,
+            replyAction.frame = NSRect(x: bodyX, y: contentBottom + measuredFooter + measuredNotes + measuredReplacements + 4,
                                        width: replyAction.measuredWidth, height: 24 * textScale)
             resolveAction.frame = NSRect(x: wrapsActions(for: bounds.width) ? bodyX : replyAction.frame.maxX + 12 * textScale,
                                          y: wrapsActions(for: bounds.width) ? replyAction.frame.maxY + 4 * textScale : replyAction.frame.minY,

@@ -55,6 +55,9 @@ final class AIConversationController {
     /// 保存に成功した新しい割当だけを渡す。再起動回収のcontrollerでは呼ばない。
     var onSpeakersIdentified: ((SpeakerNames, SpeakerNames) -> Void)?
     var speakerDiagnostic: (String) -> Void = { NSLog("%@", $0) }
+    /// 置換辞書の提案の取り込みに使う、辞書ファイルの辞書と、置き換える前の声の本文と、整形した会話の行。
+    /// 現在表示している会議だけが返す。旧会議・再起動回収では提案を取り込まない
+    var replacementContext: (() -> (dictionary: ReplacementDictionary, originals: [String], lines: [String])?)?
     /// 明示的なreplay検証だけで、受信直前に人のパス指定を再現する。
     var beforeMinutesScanForReplay: (() -> Void)?
     /// 新しく取り込んだ返事。知らせるかは返答元のプロファイルの設定で決める
@@ -275,9 +278,10 @@ final class AIConversationController {
                           let latest = conversation.questions.first(where: { $0.request.id == question.request.id }) else { return }
                     // 話者名の割当を同梱すると内蔵節が問いの末尾に付く。分ける大きさはその分を差し引いて決める。
                     let identification = config.identifySpeakers ? speakerIdentification?() : nil
-                    let limit = AILimits.questionBytes - (identification.map {
-                        SpeakerIdentificationPrompt.compose(question: "_", identification: $0).utf8.count - 1
-                    } ?? 0)
+                    let replacements = config.suggestReplacements
+                        ? ReplacementSuggestions.context(for: conversation.replacementSuggestions) : nil
+                    let limit = AILimits.questionBytes - AIBuiltInPrompts.overhead(identification: identification,
+                                                                                   replacements: replacements)
                     var pending: [AIAppendix] = [], text = ""
                     for appendix in latest.unreflectedAppendices {
                         let body = appendix.question.isEmpty ? "会話末尾の指示を反映してください" : appendix.question
@@ -296,8 +300,9 @@ final class AIConversationController {
                         capturedAt: last.capturedAt, cutoff: last.audioCutoffSeconds, tail: last.tentativeTail,
                         config: config, helper: URL(fileURLWithPath: p.cliPath), full: true, workAllowed: p.workAllowed,
                         trigger: p.trigger, minutesPath: p.minutesPath, boardHeading: p.boardHeading,
-                        // 単独で上限近くの追記は、割当を外して本文を届ける。割当は次の送信で渡せる。
-                        speakerIdentification: text.utf8.count <= limit ? identification : nil)
+                        // 単独で上限近くの追記は、割当と提案を外して本文を届ける。どちらも次の送信で渡せる。
+                        speakerIdentification: text.utf8.count <= limit ? identification : nil,
+                        replacementSuggestion: text.utf8.count <= limit ? replacements : nil)
                     // 送信開始の保存と一緒に引継先を記録し、再走査で二重送信しない。
                     do {
                         // 明示的に接続を作り直した後も、保存済みの追記を新しい世代へ引き継ぐ。
@@ -347,7 +352,8 @@ final class AIConversationController {
                  tail: AITentativeTail?, config: ResolvedAIConfig, helper: URL, parent: UUID? = nil,
                  full: Bool = false, workAllowed: Bool? = nil, voiceUtteranceStart: Double? = nil,
                  trigger: AIParticipantContext.Trigger? = nil, minutesPath: String? = nil,
-                 boardHeading: String? = nil, speakerIdentification: SpeakerIdentification? = nil) throws -> AIRequest {
+                 boardHeading: String? = nil, speakerIdentification: SpeakerIdentification? = nil,
+                 replacementSuggestion: ReplacementSuggestionContext? = nil) throws -> AIRequest {
         if let minutesPath { try minutes.validateTarget(minutesPath) }
         try register([config])
         let channel = try channel(config.slot)
@@ -368,7 +374,7 @@ final class AIConversationController {
             inReplyToEventID: parent.map { "\($0.uuidString)/result" }, workAllowed: workAllowed ?? config.allowWork,
             trigger: trigger, profile: slot == nil ? nil : config.name, profileSlot: slot,
             minutesPath: minutesPath, boardHeading: boardHeading, speakerIdentification: speakerIdentification,
-            unansweredQuestions: conversation.unansweredQuestions)
+            unansweredQuestions: conversation.unansweredQuestions, replacementSuggestion: replacementSuggestion)
         // 画像の置き場は会議の議事録の状態が持つ会議Markdownから導く。手動・自動・確認への返答・再送で同じ値になる。
         let images = minutes.markdownURL.map(MeetingFiles.imageDirectories(for:))
         let request = try AIRequest(envelope: AIEnvelope(snapshot: snapshot, participant: participant, imageDirectories: images),
@@ -601,6 +607,50 @@ final class AIConversationController {
         catch { speakerDiagnostic("話者の割当の保存に失敗: \(error)") }
     }
 
+    /// 置換辞書の提案を取り込む。取り込んだ提案はその会議にだけ当て、辞書ファイルへは人の「登録」で書く。
+    /// 弾いた提案も読み終えた印を付け、再走査で読み直さない。語は会議の本文から来るので診断に出さない
+    private func scanReplacements() {
+        var events: [AIReplacementEvent] = []
+        for q in conversation.questions where q.sendAttemptedAt != nil && q.request.envelope.participant.replacementSuggestion != nil {
+            for index in 1...AIReplacementEvent.maxPerRequest {
+                // 読み終えた番号は読み直さない。依頼が増えても再走査の読み込みを増やさない
+                guard !conversation.processedReplacementIDs.contains("\(q.request.id.uuidString)/replacement/\(index)") else { continue }
+                let filename = AIReplacementEvent.filename(requestID: q.request.id, index: index)
+                do {
+                    let bytes = try files.read(base + ["inbox", filename], limit: AILimits.eventBytes)
+                    events.append(try AIInbox.decodeReplacement(bytes, filename: filename, for: q.request))
+                } catch AIFileError.missing { continue }
+                catch { speakerDiagnostic("辞書の提案を破棄: \(filename): \(error)") }
+            }
+        }
+        guard !events.isEmpty else { return }
+        events.sort { $0.recordedAt == $1.recordedAt ? $0.eventID < $1.eventID : $0.recordedAt < $1.recordedAt }
+        var next = conversation
+        let context = replacementContext?()
+        for event in events {
+            var accepted = false
+            do {
+                guard let context else { throw AIError.invalid("not the current meeting") }
+                try ReplacementSuggestions.check(event, dictionary: context.dictionary, existing: next.replacementSuggestions,
+                                                 originals: context.originals, lines: context.lines)
+                accepted = true
+            } catch { speakerDiagnostic("辞書の提案を破棄: \(event.eventID): \(error)") }
+            do { try next.recordReplacement(event, accepted: accepted) }
+            catch { speakerDiagnostic("辞書の提案を記録できません: \(event.eventID): \(error)") }
+        }
+        do { try commit(next); onChange?() }
+        catch { speakerDiagnostic("辞書の提案の保存に失敗: \(error)") }
+    }
+
+    /// 人の決定。提案中のものだけを決められる。辞書ファイルへ書くのは呼び手で、書けた後に呼ぶ
+    func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision) throws {
+        guard !discarded else { throw AIError.invalidTransition }
+        var next = conversation
+        try next.decideReplacement(eventID, decision, at: Date())
+        try commit(next)
+        onChange?()
+    }
+
     func scan() {
         guard !discarded else { return }
         let oldWarning = warning, oldInvalid = invalidInboxFiles
@@ -612,6 +662,7 @@ final class AIConversationController {
         // resultのcommit/onChangeより先に議事録の保存失敗を確定し、登録簿から脱落させない。
         minutes.scan(questions: conversation.questions)
         scanSpeakers()
+        scanReplacements()
         var events: [AIReceiveEvent] = []
         for q in conversation.questions where q.sendAttemptedAt != nil {
             for suffix in ["accept", "result"] {

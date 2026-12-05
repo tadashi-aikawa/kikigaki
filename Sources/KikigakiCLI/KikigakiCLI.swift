@@ -9,6 +9,7 @@ import KikigakiAIIO
             print("kikigaki-cli accept|reply|notify --session <path> --token <token> [--request <UUID>] [--kind answered|needs_input|failed] [--reason <code>] [--provider codex|claude] [payload-json]")
             print("kikigaki-cli minutes --session <session_path> --request <request_id> --token <request_token> --path <absolute.md>")
             print("kikigaki-cli speaker --session <session_path> --request <request_id> --token <request_token> --slot <A-H> --name <候補名か会話に出てきた人名> [--confidence low] < evidence.txt")
+            print("kikigaki-cli replacement --session <session_path> --request <request_id> --token <request_token> --misheard <会話の本文の聞き違い> --correct <正しい語> < evidence.txt")
             print("kikigaki-cli progress --session <session_path> --request <request_id> --token <request_token> --editing [--total <1-999>]")
             print("kikigaki-cli skill install|uninstall")
             print("kikigaki-cli resolve --session <session_path> --request <request_id> --token <request_token> --question <確認のrequest_id> --speaker <話者> --time <HH:mm:ss> < quote.txt")
@@ -22,6 +23,7 @@ import KikigakiAIIO
             let id = try command.execute(input: {
                 var data = Data(), buffer = [UInt8](repeating: 0, count: 8192)
                 let limit = command.action == "speaker" ? AISpeakerEvent.evidenceBytes
+                    : command.action == "replacement" ? AIReplacementEvent.evidenceBytes
                     : command.action == "reply" ? AILimits.bodyBytes : AILimits.eventBytes
                 while true {
                     let size = Darwin.read(STDIN_FILENO, &buffer, buffer.count)

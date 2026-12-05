@@ -22,6 +22,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `SpeakerSuggestions.swift`: 話者名の候補。議事録の参加者 (既定のキーは `participants`) と直近の会議Markdownから毎回導き、専用の履歴は持たない
   - `NextMeetings.swift`: 次の会議の予約の値型。表示順・上限・寿命・消費の判定。仕様は [録音開始シート](docs/start-sheet.md)
   - `ReplacementDictionary.swift`: 置換辞書。聞き違いを正しい語へ置き換える照合と、辞書ファイル `dictionary.toml` の読み書き。仕様は [置換辞書](docs/replacement-dictionary.md)
+  - `ReplacementSuggestion.swift`: AIの置換辞書の提案。内蔵節、返送イベント、取り込みの判定、会議にだけ当てる辞書の重ね方。契約は [AI参加者の設計](docs/ai-participant.md) の「置換辞書の提案」
   - `SpeakerNames.swift` / `TranscriptRenderer.swift` / `MeetingMarkdown.swift` / `MeetingFiles.swift`: 話者名の枡・行の整形・Markdown 生成・ファイル命名
   - `Config.swift` / `AIConfig.swift`: 設定ファイルのパースと既定値。キーの一覧は [設定リファレンス](docs/config.md)
   - `ConfigTemplate.swift`: 「設定ファイルを開く」で書き出す雛形と、リンク切れの判定。仕様は [設定リファレンス](docs/config.md)
@@ -45,7 +46,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
     - AIが読んでよい画像の置き場 `image_dirs` の導出と検証は `MeetingFiles.swift` と `AIContext.swift`。契約は [AIへの受け渡し](docs/ai-handoff.md) の「画像の参照」
 - `Sources/KikigakiAIIO/`: アプリと返送CLIが共有するfd検証、原子的な保存、sessionとフック観測の型
 - `Sources/KikigakiCLI/`: 同梱CLI `kikigaki-cli`。配置は `.app/Contents/Helpers/kikigaki-cli`
-  - コマンド: `accept`・`reply`・`progress`・`notify`・`minutes`・`speaker`・`resolve`・`skill`・`next`。書式は `ReturnCommand.swift`、`SkillCommand.swift`、`NextCommand.swift`
+  - コマンド: `accept`・`reply`・`progress`・`notify`・`minutes`・`speaker`・`replacement`・`resolve`・`skill`・`next`。書式は `ReturnCommand.swift`、`SkillCommand.swift`、`NextCommand.swift`
   - `reply` の本文はstdinから読み、固定requestの受信箱へ排他公開する。`minutes` は議事録の絶対パスを独立イベントとして同じ検証で保存する。会議Markdownへは直接書かない
   - `skill install|uninstall` は利用者が端末で打つ配布Skillの導入口。モデルの返送では使わない
 - `Sources/Kikigaki/`: 実行ターゲット (AppKit + Speech + FluidAudio)。Swift 5 言語モード (非 Sendable な型を音声スレッドと MainActor で受け渡すため)
@@ -61,6 +62,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `ScreenIndicatorOverlay.swift`: 撮っているディスプレイの上のバッジと知らせのパネル
   - `TranscriptWindow.swift` / `StatusItem.swift` / `AppDelegate.swift`
   - `TranscriptBodyText.swift` / `ReplacementRegistrationSheet.swift`: 発言と手入力の行の本文、置換した箇所の印と「辞書に登録…」
+  - `AIReplacementList.swift`: AIの返事の下の「辞書の提案」と「登録」「却下」
   - `UpdateChecker.swift` / `UpdaterFeature.swift` / `ConfigEditor.swift`: 「アップデートを確認…」の通信とNSAlert、「設定ファイルを開く」
   - `ScreenLaneView.swift` / `TranscriptWindowScreenLane.swift`: 書き起こしウィンドウの画像レーンの描画と組み立て、開閉、Quick Look
   - `AI*.swift` / `Minutes*.swift`: AI参加のherdr接続・会議の記録・進行表示と、議事録ペイン

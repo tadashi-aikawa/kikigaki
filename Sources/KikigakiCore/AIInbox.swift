@@ -31,6 +31,14 @@ public struct AIInbox: Sendable {
         return event
     }
 
+    public static func decodeReplacement(_ data: Data, filename: String, for request: AIRequest) throws -> AIReplacementEvent {
+        guard data.count <= AILimits.eventBytes else { throw AIError.tooLarge }
+        let event = try AIJSON.decode(AIReplacementEvent.self, from: data)
+        try event.validate(for: request)
+        guard filename == event.filename else { throw AIError.mismatch }
+        return event
+    }
+
     public static func decodeResolution(_ data: Data, filename: String, for request: AIRequest) throws -> AIResolutionEvent {
         guard data.count <= AILimits.eventBytes else { throw AIError.tooLarge }
         let event = try AIJSON.decode(AIResolutionEvent.self, from: data)

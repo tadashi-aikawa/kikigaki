@@ -198,6 +198,11 @@
             "type": "boolean",
             "default": false
           },
+          "suggestReplacements": {
+            "description": "送信に置換辞書の提案を同梱する。提案はその会議にだけ当て、書き起こしウィンドウで「登録」したものだけを辞書ファイルへ書く。\n\n任意 · 既定: `false`",
+            "type": "boolean",
+            "default": false
+          },
           "autoStart": {
             "description": "録音開始シートの自動送信の宛先の既定にする。全宛先で1つまで。boardが無い場合は空でないinitialPromptが必要。\n\n任意 · 既定: `false`",
             "type": "boolean",

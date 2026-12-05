@@ -63,8 +63,11 @@ final class MeetingSession {
     var onChange: ((SessionSnapshot) -> Void)?
 
     private var config: ResolvedConfig
-    /// 置換辞書。会議に固定せず、再読込と「辞書に登録」ですぐ差し替える。仕様は docs/replacement-dictionary.md
+    /// 表示中の会議に当てる置換辞書。辞書ファイルの辞書に、その会議のAIの提案のうち提案中のものを重ねる。
+    /// 会議に固定せず、再読込・「辞書に登録」・提案の取り込みと決定ですぐ差し替える。仕様は docs/replacement-dictionary.md
     private(set) var dictionary = ReplacementDictionary.empty
+    /// 辞書ファイルの辞書。提案の取り込みで、登録済みの聞き違いを見分けるのに使う
+    private(set) var fileDictionary = ReplacementDictionary.empty
     private let replacementCache = ReplacementCache()
     private let models: () async throws -> DiarizationModels.Loaded
     private let log: (String) -> Void
@@ -396,7 +399,22 @@ final class MeetingSession {
     /// 置換辞書の差し替え。録音中の会議は最初の行から、停止後にウィンドウへ出ている会議は保存し直して当て直す。
     /// AIへ送り済みの文と、ほかの保存済みの会議は変わらない
     func update(dictionary: ReplacementDictionary) {
-        guard self.dictionary != dictionary else { return }
+        fileDictionary = dictionary
+        if applyEffectiveDictionary() { emit() }
+    }
+
+    /// 辞書ファイルの辞書へ、表示中の会議の提案中の組を重ねたもの。仕様は docs/ai-participant.md の「置換辞書の提案」
+    private var effectiveDictionary: ReplacementDictionary {
+        let suggestions = aiRecord?.controller.conversation.appliedReplacementSuggestions ?? []
+        guard !suggestions.isEmpty else { return fileDictionary }
+        return ReplacementSuggestions.overlay(fileDictionary, with: suggestions)
+    }
+
+    /// 当てる辞書が変わったら当て直す。変わったらtrue。表示の更新は呼び手が行う
+    @discardableResult
+    private func applyEffectiveDictionary() -> Bool {
+        let dictionary = effectiveDictionary
+        guard self.dictionary != dictionary else { return false }
         self.dictionary = dictionary
         if snapshot.state == .recording || snapshot.state == .paused {
             refreshLive()
@@ -404,12 +422,22 @@ final class MeetingSession {
             autoSendPhraseState.acknowledge(snapshot.utterances)
         } else if var archive {
             let replaced = dictionary.apply(to: archive.original.utterances)
-            guard replaced != archive.original.utterances else { return }
+            guard replaced != archive.original.utterances else { return true }
             archive.original.utterances = replaced
             self.archive = archive
             save()
         }
-        emit()
+        return true
+    }
+
+    /// AIの提案への人の決定。登録は辞書ファイルへ書けた後に呼ぶ
+    func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision) throws {
+        guard let controller = aiRecord?.controller else { throw AIError.mismatch }
+        try controller.decideReplacement(eventID, decision)
+    }
+
+    func replacementSuggestion(_ eventID: String) -> AIReplacementSuggestion? {
+        aiRecord?.controller.conversation.replacementSuggestions.first { $0.event.eventID == eventID }
     }
 
     // MARK: - 操作
@@ -471,6 +499,8 @@ final class MeetingSession {
         finalTokens = []
         speakerSegments = []
         handoff = HandoffHistory()
+        // 前の会議のAIの提案を次の会議へ持ち越さない
+        dictionary = fileDictionary
         archive = nil
         levelsSaveFailed = false
         emit()
@@ -1684,10 +1714,19 @@ final class MeetingSession {
                 }
                 // prepareの通知から録音停止が始まっても、確定待ちの取消へ戻さない。
                 aiPhases[slot] = .preparingAndSending
+                // 内蔵節を付けると上限を超える長い問いは、提案、割当の順に外して本文を届ける。外したものは次の送信で渡せる
+                var identification = identification
+                var replacements = config.suggestReplacements
+                    ? ReplacementSuggestions.context(for: record.controller.conversation.replacementSuggestions) : nil
+                if question.utf8.count + AIBuiltInPrompts.overhead(identification: identification, replacements: replacements)
+                    > AILimits.questionBytes { replacements = nil }
+                if question.utf8.count + AIBuiltInPrompts.overhead(identification: identification, replacements: nil)
+                    > AILimits.questionBytes { identification = nil }
                 let fixed = try record.controller.prepare(lines: capture.lines, question: question, voiceQuestion: capture.voice,
                     capturedAt: capturedAt, cutoff: cutoff, tail: capture.tail, config: config, helper: helper, parent: parent, full: full,
                     workAllowed: workAllowed, voiceUtteranceStart: capture.voiceUtteranceStart, trigger: trigger,
-                    minutesPath: minutesPath, boardHeading: boardHeading, speakerIdentification: identification)
+                    minutesPath: minutesPath, boardHeading: boardHeading, speakerIdentification: identification,
+                    replacementSuggestion: replacements)
                 request = fixed
                 aiRequestOwners[fixed.id] = owner
                 if trigger == .scheduled, let scheduleRun {
@@ -1771,6 +1810,8 @@ final class MeetingSession {
             if let names = aiRecord?.controller.conversation.speakerNames { updated.original.names = names }
             archive = updated
         }
+        // AIの提案の取り込みと決定で、この会議に当てる辞書が変わる
+        applyEffectiveDictionary()
         emit()
     }
 
@@ -1787,6 +1828,11 @@ final class MeetingSession {
             return (self.snapshot.names, self.snapshot.detectedSpeakerSlots, self.snapshot.speakerMapping,
                 TranscriptRenderer.lines(self.snapshot.utterances, names: self.snapshot.names, timeline: self.snapshot.timeline),
                 self.snapshot.utterances.map(\.text))
+        }
+        controller.replacementContext = { [weak self] in
+            guard let self, self.handoff.meetingID == meetingID else { return nil }
+            return (self.fileDictionary, self.snapshot.utterances.filter { $0.kind == .voice }.map(\.originalText),
+                TranscriptRenderer.lines(self.snapshot.utterances, names: self.snapshot.names, timeline: self.snapshot.timeline))
         }
         // 追記の送り直しは新しい依頼なので、元の依頼の固定情報ではなく、いまの名前で作り直す。
         controller.speakerIdentification = { [weak self] in

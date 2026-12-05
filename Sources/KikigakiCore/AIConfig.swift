@@ -45,6 +45,8 @@ public struct AIConfig: Codable, Equatable, Sendable {
     public var notifyBanner: Bool?
     public var allowWork: Bool?
     public var identifySpeakers: Bool?
+    /// 送信に置換辞書の提案を同梱する。仕様は docs/ai-participant.md の「置換辞書の提案」
+    public var suggestReplacements: Bool?
     /// 手動・自動実行・録音開始シートの文面の初期値。
     public var initialPrompt: String?
     public var board: String?
@@ -63,7 +65,9 @@ public struct AIConfig: Codable, Equatable, Sendable {
                 allowWork: Bool? = nil,
                 initialPrompt: String? = nil, autoIntervalMinutes: Int? = nil, autoStart: Bool? = nil,
                 board: String? = nil, boardPrompt: String? = nil, boardLocation: String? = nil,
-                identifySpeakers: Bool? = nil, autoSendPhrases: [String]? = nil, notifyBanner: Bool? = nil) {
+                identifySpeakers: Bool? = nil, autoSendPhrases: [String]? = nil, notifyBanner: Bool? = nil,
+                suggestReplacements: Bool? = nil) {
+        self.suggestReplacements = suggestReplacements
         self.autoSendPhrases = autoSendPhrases
         self.notifyBanner = notifyBanner
         self.identifySpeakers = identifySpeakers
@@ -106,6 +110,7 @@ public struct AIConfig: Codable, Equatable, Sendable {
         notifyBanner = try values.decodeIfPresent(Bool.self, forKey: .notifyBanner)
         allowWork = try values.decodeIfPresent(Bool.self, forKey: .allowWork)
         identifySpeakers = try values.decodeIfPresent(Bool.self, forKey: .identifySpeakers)
+        suggestReplacements = try values.decodeIfPresent(Bool.self, forKey: .suggestReplacements)
         initialPrompt = try values.decodeIfPresent(String.self, forKey: .initialPrompt)
         board = try values.decodeIfPresent(String.self, forKey: .board)
         boardPrompt = try values.decodeIfPresent(String.self, forKey: .boardPrompt)
@@ -248,6 +253,7 @@ public struct ResolvedAIConfig: Codable, Equatable, Sendable {
     public let notifyBanner: Bool?
     public let allowWork: Bool
     public let identifySpeakers: Bool
+    public let suggestReplacements: Bool
     public let initialPrompt: String
     public let board: String?
     public let boardPrompt: String?
@@ -286,6 +292,7 @@ public struct ResolvedAIConfig: Codable, Equatable, Sendable {
         notifySound = config.notifySound; notifyBanner = config.notifyBanner
         allowWork = config.allowWork ?? true
         identifySpeakers = config.identifySpeakers ?? false
+        suggestReplacements = config.suggestReplacements ?? false
         initialPrompt = config.initialPrompt ?? ""; autoIntervalMinutes = config.autoIntervalMinutes ?? 3
         board = config.board; boardPrompt = config.boardPrompt; boardLocation = config.boardLocation
         autoStart = config.autoStart ?? false
@@ -298,7 +305,7 @@ public struct ResolvedAIConfig: Codable, Equatable, Sendable {
         case alwaysPrompt = "prompt"
         case autoIntervalMinutes, board, boardPrompt, boardLocation
         case initialPrompt = "autoPrompt"
-        case slot, name, effort, autoStart, avatar, identifySpeakers
+        case slot, name, effort, autoStart, avatar, identifySpeakers, suggestReplacements
         case autoSendPhrases, submitKeys
     }
     public init(from decoder: Decoder) throws {
@@ -318,6 +325,7 @@ public struct ResolvedAIConfig: Codable, Equatable, Sendable {
         // 旧会議のmanifestにこのキーが無い場合だけ、以前の作業可能な契約を引き継ぐ。
         allowWork = try values.contains(.allowWork) ? values.decode(Bool.self, forKey: .allowWork) : true
         identifySpeakers = try values.contains(.identifySpeakers) ? values.decode(Bool.self, forKey: .identifySpeakers) : false
+        suggestReplacements = try values.contains(.suggestReplacements) ? values.decode(Bool.self, forKey: .suggestReplacements) : false
         initialPrompt = try values.contains(.initialPrompt) ? values.decode(String.self, forKey: .initialPrompt) : ""
         board = try values.contains(.board) ? values.decode(String.self, forKey: .board) : nil
         boardPrompt = try values.contains(.boardPrompt) ? values.decode(String.self, forKey: .boardPrompt) : nil

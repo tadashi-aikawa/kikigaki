@@ -9,7 +9,7 @@ struct ReturnCommand: Sendable {
     let options: [String: String]
     let payload: String?
     init(_ arguments: [String]) throws {
-        guard let action = arguments.first, ["accept", "reply", "notify", "minutes", "progress", "speaker", "resolve"].contains(action) else { throw AIError.invalid("command") }
+        guard let action = arguments.first, ["accept", "reply", "notify", "minutes", "progress", "speaker", "resolve", "replacement"].contains(action) else { throw AIError.invalid("command") }
         self.action = action
         var options: [String: String] = [:], payload: String?, index = 1
         while index < arguments.count {
@@ -19,7 +19,7 @@ struct ReturnCommand: Sendable {
                 guard action == "progress", options[name] == nil else { throw AIError.invalid("arguments") }
                 options[name] = "true"; index += 1
             } else if name.hasPrefix("--") {
-                guard ["--session", "--request", "--token", "--kind", "--reason", "--provider", "--path", "--total", "--slot", "--name", "--confidence", "--question", "--speaker", "--time", "--appendices"].contains(name),
+                guard ["--session", "--request", "--token", "--kind", "--reason", "--provider", "--path", "--total", "--slot", "--name", "--confidence", "--question", "--speaker", "--time", "--appendices", "--misheard", "--correct"].contains(name),
                       options[name] == nil, index + 1 < arguments.count else { throw AIError.invalid("arguments") }
                 options[name] = arguments[index + 1]; index += 2
             } else {
@@ -31,6 +31,7 @@ struct ReturnCommand: Sendable {
         if action == "minutes" { required.insert("--path") }
         if action == "speaker" { required.formUnion(["--slot", "--name"]) }
         if action == "resolve" { required.formUnion(["--question", "--speaker", "--time"]) }
+        if action == "replacement" { required.formUnion(["--misheard", "--correct"]) }
         let allowed = action == "reply" ? required.union(["--kind", "--reason", "--appendices"])
             : action == "progress" ? required.union(["--editing", "--replying", "--total"])
             : action == "speaker" ? required.union(["--confidence"]) : required
@@ -145,6 +146,43 @@ struct ReturnCommand: Sendable {
                 try files.syncDirectory(Array(target.dropLast()))
             }
             return event.eventID
+        }
+        if action == "replacement" {
+            let bytes = try input()
+            guard bytes.count <= AIReplacementEvent.evidenceBytes else { throw AIError.tooLarge }
+            guard let evidence = String(data: bytes, encoding: .utf8) else { throw AIError.invalid("UTF-8") }
+            let misheard = options["--misheard"]!, correct = options["--correct"]!
+            _ = try files.directory(base + ["inbox"])
+            // 別のCLIが公開した直後は、一時名を消すまでリンクが2本ある。その間は安全でないファイルとして読めないので、少し待って読み直す。
+            func published(_ target: [String], _ filename: String) throws -> AIReplacementEvent {
+                for attempt in 0..<20 {
+                    do { return try AIInbox.decodeReplacement(files.read(target, limit: AILimits.eventBytes), filename: filename, for: request) }
+                    catch AIError.unsafeFile where attempt < 19 { usleep(10_000) }
+                }
+                throw AIError.unsafeFile
+            }
+            // 番号はAIに選ばせず、空いている番号へ排他で書く。同じ聞き違いの再実行は最初のイベントを返す。
+            for index in 1...AIReplacementEvent.maxPerRequest {
+                let event = try AIReplacementEvent(request: request, index: index, misheard: misheard, correct: correct,
+                                                   evidence: evidence, recordedAt: now)
+                let encoded = try AIJSON.encode(event)
+                guard encoded.count <= AILimits.eventBytes else { throw AIError.tooLarge }
+                let target = base + ["inbox", event.filename]
+                let previous: AIReplacementEvent
+                do {
+                    previous = try published(target, event.filename)
+                } catch AIFileError.missing {
+                    try saveIdentity(session: session, environment: environment, files: files, sessions: sessions, generation: generation)
+                    do { try files.write(encoded, to: target, replacing: false); return event.eventID }
+                    catch AIError.conflict { previous = try published(target, event.filename) }
+                }
+                // 同じ聞き違いかはアプリの取り込みと同じく正準等価で見る。表記だけ違う同じ語に別の番号を使わない
+                guard previous.misheard == misheard else { continue }
+                guard previous.sameContent(as: event) else { throw AIError.conflict }
+                try files.syncDirectory(Array(target.dropLast()))
+                return previous.eventID
+            }
+            throw AIError.tooLarge
         }
         if action == "minutes" {
             do { try MinutesPath.validate(options["--path"]!) }

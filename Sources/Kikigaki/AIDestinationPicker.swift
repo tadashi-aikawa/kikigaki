@@ -11,11 +11,15 @@ final class AIDestinationPicker: NSStackView {
         var avatar: String?
         /// `identifySpeakers = true` の宛先。開始シートと同じ紫の札「話者を推定」を添える
         var identifySpeakers = false
-        init(slot: Int, name: String, avatar: String? = nil, identifySpeakers: Bool = false) {
+        /// `suggestReplacements = true` の宛先。開始シートの一覧と同じバッジ「辞書を提案」を添える
+        var suggestReplacements = false
+        init(slot: Int, name: String, avatar: String? = nil, identifySpeakers: Bool = false, suggestReplacements: Bool = false) {
             self.slot = slot; self.name = name; self.avatar = avatar; self.identifySpeakers = identifySpeakers
+            self.suggestReplacements = suggestReplacements
         }
         init(profile: ResolvedAIConfig) {
-            self.init(slot: profile.slot, name: profile.name, avatar: profile.avatar, identifySpeakers: profile.identifySpeakers)
+            self.init(slot: profile.slot, name: profile.name, avatar: profile.avatar, identifySpeakers: profile.identifySpeakers,
+                      suggestReplacements: profile.suggestReplacements)
         }
     }
     var onChange: ((Int) -> Void)?
@@ -43,13 +47,18 @@ final class AIDestinationPicker: NSStackView {
             popup.addItem(withTitle: item.name)
             popup.lastItem?.representedObject = item.slot
             // 開始シートの一覧と同じく、名前の右に札を添える。選び直すときに推定付きの宛先を見分けられる。
-            if item.identifySpeakers, let entry = popup.lastItem {
+            let chips = (item.identifySpeakers ? [SpeakerEstimationChip.text] : [])
+                + (item.suggestReplacements ? [SpeakerEstimationChip.replacementText] : [])
+            if !chips.isEmpty, let entry = popup.lastItem {
                 let title = NSMutableAttributedString(string: item.name, attributes: [.font: NSFont.menuFont(ofSize: 13)])
-                title.append(NSAttributedString(string: "  "))
-                title.append(SpeakerEstimationChip.attachment(for: entry))
+                for chip in chips {
+                    title.append(NSAttributedString(string: "  "))
+                    title.append(SpeakerEstimationChip.attachment(for: entry, text: chip))
+                }
                 entry.attributedTitle = title
-                entry.setAccessibilityLabel(item.name + " 話者名を推定")
-                entry.toolTip = item.name + " 話者名を推定"
+                let spoken = (item.identifySpeakers ? " 話者名を推定" : "") + (item.suggestReplacements ? " 置換辞書を提案" : "")
+                entry.setAccessibilityLabel(item.name + spoken)
+                entry.toolTip = item.name + spoken
             }
         }
         let index = popup.itemArray.firstIndex { ($0.representedObject as? Int) == selected }

@@ -45,13 +45,16 @@ private final class StartSheetDestinationCell: NSPopUpButtonCell {
 /// シートの操作部なので倍率を掛けない。ベクターの添付で一覧も同じ札を使う。
 enum SpeakerEstimationChip {
     static let text = "話者を推定"
+    /// `suggestReplacements = true` の宛先に一覧でだけ添えるバッジ。閉じたボタンとフッターには出さない
+    static let replacementText = "辞書を提案"
     static let font = NSFont.systemFont(ofSize: 10, weight: .semibold)
-    static var size: NSSize {
+    static var size: NSSize { size(text) }
+    static func size(_ text: String) -> NSSize {
         NSSize(width: ceil((text as NSString).size(withAttributes: [.font: font]).width) + 12, height: 18)
     }
 
     /// `color` は地の色に合わせて文字と輪郭を差し替えるとき。フッターの朱の塗りでは白にする。
-    static func draw(in rect: NSRect, highlighted: Bool = false, color override: NSColor? = nil) {
+    static func draw(in rect: NSRect, highlighted: Bool = false, color override: NSColor? = nil, text: String = text) {
         let color = override ?? (highlighted ? NSColor.selectedMenuItemTextColor : Washi.ai.background)
         let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
         color.setStroke()
@@ -63,10 +66,11 @@ enum SpeakerEstimationChip {
                                          width: textSize.width, height: textSize.height), withAttributes: attributes)
     }
 
-    static func attachment(for item: NSMenuItem) -> NSAttributedString {
+    static func attachment(for item: NSMenuItem, text: String = text) -> NSAttributedString {
         let attachment = NSTextAttachment()
+        let size = size(text)
         let image = NSImage(size: size, flipped: false) { [weak item] rect in
-            draw(in: rect, highlighted: item?.isHighlighted == true)
+            draw(in: rect, highlighted: item?.isHighlighted == true, text: text)
             return true
         }
         // 強調の切替で前の色の画像を再利用せず、行の状態から毎回描く。

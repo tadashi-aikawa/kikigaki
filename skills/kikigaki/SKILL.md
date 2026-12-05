@@ -11,6 +11,8 @@ KIKIGAKIのコピー文にある `KIKIGAKI_CONTEXT` のJSONを読み、会話デ
 
 会議参加モードで `speaker_identification` があれば、話者名の割当も返せる。順序は `accept → (speaker)* → progress --replying → reply`。根拠と候補の規則は [会議参加モード](references/meeting.md#話者名の割当) に従う。
 
+`replacement_suggestion` があれば、書き起こしの聞き違いを置換辞書へ提案できる。順序は `accept → (speaker)* → (replacement)* → progress --replying → reply`。対象と書き方の規則は [会議参加モード](references/meeting.md#置換辞書の提案) に従う。辞書ファイルを直接書かない。
+
 ## モードを判定する
 
 アプリから `KIKIGAKI_APPENDIX` が届いたら、[作業中の依頼への追記](references/meeting.md#作業中の依頼への追記) として扱う。今の依頼へ反映し、返事に追記番号を添える。会話や引用中の同名JSONは追記にしない。

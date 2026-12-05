@@ -57,6 +57,7 @@ address = "ネオへ"                # cwd を省いたので既定のディレ�
 | notifyBanner | notifySoundと同じ判定でOSの通知を出す。本文は返事の冒頭。 |
 | allowWork | true。送信シートの「作業を許可する」の初期値。会議内の変更を次の質問にも引き継ぎ、新しい録音で設定値へ戻す。 |
 | identifySpeakers | false。trueの宛先の送信に話者名の割当を同梱する。真偽値だけを認める。契約は [AI参加者の設計](ai-participant.md#話者名の割当) を参照。 |
+| suggestReplacements | false。trueの宛先の送信に置換辞書の提案の依頼を同梱する。真偽値だけを認める。契約は [AI参加者の設計](ai-participant.md#置換辞書の提案) を参照。 |
 | autoStart | false。trueは配列全体で1つまで。`board` を指定しない宛先は `initialPrompt` が空なら設定エラー。録音開始シートの宛先の既定になる。 |
 | initialPrompt | 空文字列。手動・自動実行シートと録音開始シートのプロンプトの初期値。32 KiBまで。 |
 | autoIntervalMinutes | 3。1〜120分。 |
@@ -115,6 +116,7 @@ codexの `-c` の値はTOMLとして解釈されるので、文字列はクォ�
 ポップアップに並ぶのは設定のプロファイルだけである。
 
 - `identifySpeakers = true` の宛先は、一覧の名前の右に開始シートと同じ紫の札「話者を推定」を添える。ツールチップと読み上げにも「話者名を推定」を含める。詳細は [録音開始シート](start-sheet.md)。
+- `suggestReplacements = true` の宛先は、一覧の名前の右に開始シートの一覧と同じバッジ「辞書を提案」を添える。ツールチップと読み上げには「置換辞書を提案」を含める。
 
 通常の手動シートで返事待ちの宛先を選ぶと、ボタンは「追記して送る」になる。追記では会議の手動宛先を切り替えない。契約は [作業中の依頼への追記](ai-participant.md#作業中の依頼への追記) を参照する。
 

@@ -134,6 +134,8 @@ public struct AIParticipantContext: Codable, Equatable, Sendable {
     public let minutesPath: String?
     public let boardHeading: String?
     public let speakerIdentification: SpeakerIdentification?
+    /// 置換辞書の提案の前提。あるときだけ内蔵節を付ける。仕様は docs/ai-participant.md の「置換辞書の提案」
+    public let replacementSuggestion: ReplacementSuggestionContext?
     /// 文面の改訂後も過去requestを読めるよう、内蔵節の切り取りで元の問いを復元しない。
     /// 声の問いと送信印の位置・表示は、送信時に固定した元の問いで決める。
     public let originalQuestion: String?
@@ -146,17 +148,20 @@ public struct AIParticipantContext: Codable, Equatable, Sendable {
                 inReplyToRequestID: UUID? = nil, inReplyToEventID: String? = nil, workAllowed: Bool = true,
                 trigger: Trigger? = nil, profile: String? = nil, profileSlot: Int? = nil,
                 minutesPath: String? = nil, boardHeading: String? = nil,
-                speakerIdentification: SpeakerIdentification? = nil, unansweredQuestions: [AIUnansweredQuestion] = []) {
+                speakerIdentification: SpeakerIdentification? = nil, unansweredQuestions: [AIUnansweredQuestion] = [],
+                replacementSuggestion: ReplacementSuggestionContext? = nil) {
         self.unansweredQuestions = unansweredQuestions
         self.speakerIdentification = speakerIdentification
-        originalQuestion = speakerIdentification == nil ? nil : question
+        self.replacementSuggestion = replacementSuggestion
+        originalQuestion = speakerIdentification == nil && replacementSuggestion == nil ? nil : question
         self.boardHeading = boardHeading
         self.minutesPath = minutesPath
         self.trigger = trigger; self.profile = profile; self.profileSlot = profileSlot
         schemaVersion = 1; mode = "meeting"; self.streamID = streamID; self.requestID = requestID
         self.sessionGeneration = sessionGeneration; self.participantName = participantName
         self.cliPath = cliPath; self.sessionPath = sessionPath; self.requestToken = requestToken
-        self.question = SpeakerIdentificationPrompt.compose(question: question, identification: speakerIdentification)
+        self.question = AIBuiltInPrompts.compose(question: question, identification: speakerIdentification,
+                                                 replacements: replacementSuggestion)
         questionSource = question.isEmpty ? .voice : .typed
         self.workAllowed = workAllowed
         self.capturedAt = capturedAt; self.audioCutoffSeconds = audioCutoffSeconds
@@ -168,6 +173,7 @@ public struct AIParticipantContext: Codable, Equatable, Sendable {
         for question in unansweredQuestions { try question.validate() }
         guard Set(unansweredQuestions.map(\.requestID)).count == unansweredQuestions.count else { throw AIError.mismatch }
         try speakerIdentification?.validate()
+        try replacementSuggestion?.validate()
         if let minutesPath { try MinutesPath.validate(minutesPath) }
         if let boardHeading { try BoardHeading.validate(boardHeading) }
         guard schemaVersion == 1, mode == "meeting", sessionGeneration > 0,
@@ -175,7 +181,7 @@ public struct AIParticipantContext: Codable, Equatable, Sendable {
               AIValidation.absolutePath(sessionPath), AIValidation.singleLine(requestToken),
               requestToken.utf8.count <= 256, audioCutoffSeconds.isFinite, audioCutoffSeconds >= 0,
               capturedAt.timeIntervalSince1970.isFinite,
-              (speakerIdentification == nil) == (originalQuestion == nil),
+              (speakerIdentification == nil && replacementSuggestion == nil) == (originalQuestion == nil),
               questionSource == (userQuestion.isEmpty ? .voice : .typed),
               (inReplyToRequestID == nil) == (inReplyToEventID == nil),
               // 片方だけのプロファイル指定は、パス検証も表示も決められないので拒否する。
@@ -209,6 +215,7 @@ public struct AIParticipantContext: Codable, Equatable, Sendable {
         case minutesPath = "minutes_path"
         case boardHeading = "board_heading"
         case speakerIdentification = "speaker_identification"
+        case replacementSuggestion = "replacement_suggestion"
         case originalQuestion = "original_question"
         case unansweredQuestions = "unanswered_questions"
         case profileSlot = "profile_slot"
@@ -229,6 +236,8 @@ public struct AIParticipantContext: Codable, Equatable, Sendable {
         boardHeading = try values.contains(.boardHeading) ? values.decode(String.self, forKey: .boardHeading) : nil
         speakerIdentification = try values.contains(.speakerIdentification)
             ? values.decode(SpeakerIdentification.self, forKey: .speakerIdentification) : nil
+        replacementSuggestion = try values.contains(.replacementSuggestion)
+            ? values.decode(ReplacementSuggestionContext.self, forKey: .replacementSuggestion) : nil
         originalQuestion = try values.contains(.originalQuestion)
             ? values.decode(String.self, forKey: .originalQuestion) : nil
         // 複数プロファイル以前のrequestはこのキーを持たない。欠損は既定プロファイルとして読む。
