@@ -659,7 +659,7 @@ final class AIReplyRow: NSView, AITimelineRowView {
     }
 
     func height(for width: CGFloat) -> CGFloat {
-        measuredReplacements = replacements.isHidden ? 0 : replacements.height() + 6 * textScale
+        measuredReplacements = replacements.isHidden ? 0 : replacements.height(for: bodyWidth(width)) + 6 * textScale
         if isFailure {
             guard isReturnedFailure else { return 34 * textScale + measuredReplacements }
             measuredBody = measureMarkdown(bodyWidth(width))

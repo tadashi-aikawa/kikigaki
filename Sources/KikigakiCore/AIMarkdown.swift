@@ -95,8 +95,11 @@ public enum AIMarkdown {
             }
             for suggestion in conversation.replacementSuggestions where suggestion.event.requestID == request.id {
                 let event = suggestion.event
-                // 返事の行が出ない依頼の提案は本文に当てていないので、「この会議だけ」と書かない
-                let label = suggestion.decision == .pending && !applied.contains(event.eventID) ? "当てていない" : suggestion.label
+                // 返事の行が出ない依頼の提案は本文に当てていないので、「未確定」「この会議だけ」と書かない。
+                // 「この会議だけ」と決めた後に依頼を取り消した場合も当てていない。
+                // 未確定は本文に当てていることも書く。「この会議だけ」と決めた提案と見分ける
+                let label = suggestion.appliesToMeeting && !applied.contains(event.eventID) ? "当てていない"
+                    : suggestion.decision == .pending ? "未確定、この会議に当てた" : suggestion.label
                 lines.append("- 辞書の提案: \(event.misheard) → \(event.correct)(\(label)、根拠: \(oneLine(event.evidence.trimmingCharacters(in: .whitespacesAndNewlines))))")
             }
             if let alert = question.alert {

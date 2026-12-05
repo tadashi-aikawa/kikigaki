@@ -837,7 +837,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         catch {
             Self.log("AIの提案の決定を保存できません: \(error)")
             showAlert("提案の決定を保存できません", detail: decision == .registered
-                ? "辞書ファイルへの登録は済んでいます。提案は「この会議だけ」のまま残ります"
+                ? "辞書ファイルへの登録は済んでいます。提案は未確定のまま残ります"
                 : (error as? CustomStringConvertible)?.description ?? "\(error)")
         }
     }

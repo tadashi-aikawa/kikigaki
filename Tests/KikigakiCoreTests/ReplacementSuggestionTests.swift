@@ -137,7 +137,7 @@ import Testing
         #expect(AIMarkdown.section(conversation).contains("(当てていない、"))
         try conversation.update(r.id) { try $0.beginSending(at: Date()); try $0.submitted() }
         #expect(conversation.appliedReplacementSuggestions.count == 1)
-        #expect(AIMarkdown.section(conversation).contains("(この会議だけ、"))
+        #expect(AIMarkdown.section(conversation).contains("(未確定、この会議に当てた、"))
         try conversation.update(r.id) { try $0.cancel(at: Date()) }
         #expect(conversation.appliedReplacementSuggestions.isEmpty)
     }
@@ -189,9 +189,37 @@ import Testing
         try conversation.recordReplacement(event(r), accepted: true)
         try conversation.update(r.id) { try $0.beginSending(at: Date()); try $0.submitted() }
         let markdown = AIMarkdown.section(conversation)
-        #expect(markdown.contains("- 辞書の提案: ハッシュアップ → ハッシュマップ(この会議だけ、根拠: [10:05:12] ハッシュアップで持てば キーで引く話なのでハッシュマップの聞き違い)"))
+        #expect(markdown.contains("- 辞書の提案: ハッシュアップ → ハッシュマップ(未確定、この会議に当てた、根拠: [10:05:12] ハッシュアップで持てば キーで引く話なのでハッシュマップの聞き違い)"))
         try conversation.decideReplacement("\(r.id)/replacement/1", .rejected, at: Date())
         #expect(AIMarkdown.section(conversation).contains("- 辞書の提案: ハッシュアップ → ハッシュマップ(却下、"))
+    }
+
+    @Test func この会議だけと決めた提案は未確定と同じに当て一覧から外し決めた後は戻さない() throws {
+        let r = try request()
+        var conversation = AIConversation(meetingID: r.envelope.meetingID)
+        try conversation.append(r)
+        try conversation.recordReplacement(event(r), accepted: true)
+        try conversation.update(r.id) { try $0.beginSending(at: Date()); try $0.submitted() }
+        #expect(conversation.pendingReplacementSuggestions.count == 1)
+        try conversation.decideReplacement("\(r.id)/replacement/1", .meetingOnly, at: Date(timeIntervalSince1970: 300))
+        // 「要判断」の一覧からは外れ、返事の行の下には残る
+        #expect(conversation.pendingReplacementSuggestions.isEmpty)
+        #expect(conversation.visibleReplacementSuggestions.count == 1)
+        #expect(conversation.appliedReplacementSuggestions.map(\.decision) == [.meetingOnly])
+        let overlaid = ReplacementSuggestions.overlay(.empty, with: conversation.replacementSuggestions)
+        #expect(overlaid.word(for: "ハッシュアップ") == "ハッシュマップ")
+        #expect(AIMarkdown.section(conversation).contains("- 辞書の提案: ハッシュアップ → ハッシュマップ(この会議だけ、根拠: "))
+        // 却下の前提には載せない。AIへ同じ聞き違いを提案させない扱いは既存の提案と同じ
+        #expect(ReplacementSuggestions.context(for: conversation.replacementSuggestions).rejected.isEmpty)
+        #expect(throws: (any Error).self) { try conversation.decideReplacement("\(r.id)/replacement/1", .registered, at: Date()) }
+        let restored = try AIJSON.decode(AIConversation.self, from: AIJSON.encode(conversation))
+        #expect(restored.replacementSuggestions.first?.decision == .meetingOnly)
+        #expect(try AIJSON.encode(conversation).range(of: Data("\"meeting_only\"".utf8)) != nil)
+        // 決めた後に依頼を取り消すと本文から外れるので、Markdownも「当てていない」と書く
+        try conversation.update(r.id) { try $0.cancel(at: Date()) }
+        #expect(conversation.appliedReplacementSuggestions.isEmpty)
+        let cancelled = AIMarkdown.section(conversation)
+        #expect(cancelled.contains("- 辞書の提案: ハッシュアップ → ハッシュマップ(当てていない、"))
     }
 
     @Test func キーの既定とmanifest互換と型を検証する() throws {

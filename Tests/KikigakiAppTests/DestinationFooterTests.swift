@@ -191,7 +191,7 @@ extension AppKitTests {
         crowded.automaticDestination?.suggestReplacements = true
         controller.apply(crowded)
         footer.minutesNotice.isHidden = false
-        // 要返答・警告・議事録・画面の記録が並ぶ狭い幅では、「辞書」を足すと宛先ボタンが112ptを切るので「…」へ回す
+        // 要返答・警告・議事録・画面の記録が並ぶ狭い幅では、「要判断」を足すと宛先ボタンが112ptを切るので「…」へ回す
         footer.hasReplacementSuggestions = true
         footer.screen.isHidden = false
         content.layoutSubtreeIfNeeded(); content.layoutSubtreeIfNeeded()
@@ -200,11 +200,11 @@ extension AppKitTests {
         }
         if width == 420 {
             #expect(footer.replacements.isHidden && footer.showsReplacementsInMenu)
-            #expect(controller.footerMenu().items.last?.title.hasPrefix("辞書の提案") == true)
+            #expect(controller.footerMenu().items.last?.title.hasPrefix("未確定の辞書の提案") == true)
         } else {
             #expect(!footer.replacements.isHidden && !footer.showsReplacementsInMenu)
             #expect(automatic.frame.width >= 112)
-            #expect(controller.footerMenu().items.contains { $0.title.hasPrefix("辞書の提案") } == false)
+            #expect(controller.footerMenu().items.contains { $0.title.hasPrefix("未確定の辞書の提案") } == false)
         }
         try capture(footer, name: "footer-\(width)-replacement-crowded")
         footer.screen.isHidden = true

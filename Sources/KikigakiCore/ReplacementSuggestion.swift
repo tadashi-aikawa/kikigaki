@@ -121,12 +121,15 @@ public struct AIReplacementEvent: Codable, Equatable, Sendable {
 /// 取り込んだ提案と、人の決定。
 public struct AIReplacementSuggestion: Codable, Equatable, Sendable {
     public enum Decision: String, Codable, Sendable {
-        /// その会議にだけ当てている
+        /// まだ決めていない。その会議にだけ当てている
         case pending
         /// 辞書ファイルへ書いた
         case registered
         /// 却下した。その会議でも元の文字へ戻す
         case rejected
+        /// 見たうえで、その会議にだけ当てると決めた。辞書ファイルへは書かない。
+        /// まだ見ていない提案と見分けるため。当て方は未確定と同じ
+        case meetingOnly = "meeting_only"
     }
     public let event: AIReplacementEvent
     /// 提案したAIの名前。requestの固定値
@@ -150,27 +153,33 @@ public struct AIReplacementSuggestion: Codable, Equatable, Sendable {
               decidedAt?.timeIntervalSince1970.isFinite ?? true else { throw AIError.invalid("replacement decision") }
     }
 
-    /// 根拠の1行目の時刻。表示に使う。無ければ空
-    public var evidenceTime: String { SpeakerEvidence.timestamps(in: event.evidence).first ?? "" }
+    /// 根拠を1行にしたもの。行のツールチップに出す
     public var evidenceLine: String { event.evidence.components(separatedBy: .newlines).joined(separator: " ") }
 
     public var label: String {
         switch decision {
-        case .pending: return "この会議だけ"
+        case .pending: return "未確定"
         case .registered: return "辞書に登録"
         case .rejected: return "却下"
+        case .meetingOnly: return "この会議だけ"
         }
     }
+
+    /// その会議の本文に当てるか。未確定と「この会議だけ」
+    public var appliesToMeeting: Bool { decision == .pending || decision == .meetingOnly }
 }
 
 extension AIConversation {
-    /// 会議に当てる提案。提案中で、返事の行が出ている依頼のもの。
+    /// 会議に当てる提案。未確定か「この会議だけ」で、返事の行が出ている依頼のもの。
     /// 取り消した依頼や送達不明の依頼は返事の行が出ず「登録」「却下」を置けないので、その提案は当てない。後から返事が届けば当てる
     public var appliedReplacementSuggestions: [AIReplacementSuggestion] {
+        visibleReplacementSuggestions.filter(\.appliesToMeeting)
+    }
+    /// フッターの「要判断」とその一覧に出す提案。書き起こしウィンドウに出す提案のうち、まだ決めていないもの。届いた順
+    public var pendingReplacementSuggestions: [AIReplacementSuggestion] {
         visibleReplacementSuggestions.filter { $0.decision == .pending }
     }
-    /// 書き起こしウィンドウに出す提案。返事の行が出ている依頼のもので、決めた後も残す。届いた順
-    /// フッターの「辞書」の一覧と、返事の行の下の一覧が同じ提案を指すようにする
+    /// 書き起こしウィンドウに出す提案。返事の行が出ている依頼のもので、決めた後も返事の行の下に残す。届いた順
     public var visibleReplacementSuggestions: [AIReplacementSuggestion] {
         guard !replacementSuggestions.isEmpty else { return [] }
         let shown = Set(questions.filter(AITimeline.showsReply).map(\.request.id))
@@ -193,7 +202,7 @@ public enum ReplacementSuggestions {
     public static func overlay(_ dictionary: ReplacementDictionary, with suggestions: [AIReplacementSuggestion]) -> ReplacementDictionary {
         var entries = dictionary.entries
         var known = Set(entries.flatMap(\.variants))
-        for suggestion in suggestions where suggestion.decision == .pending {
+        for suggestion in suggestions where suggestion.appliesToMeeting {
             let event = suggestion.event
             guard known.insert(event.misheard).inserted else { continue }
             if let index = entries.firstIndex(where: { $0.word == event.correct }) {

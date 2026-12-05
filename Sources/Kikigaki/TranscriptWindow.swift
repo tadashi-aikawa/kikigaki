@@ -929,11 +929,11 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         if panes { add("ペインを開く", #selector(panePressed)) }
         if saveFailed { add("保存を再試行", #selector(retrySavePressed)) }
         if recreate { add("AIセッションを作り直す", #selector(recreatePressed)) }
-        // 狭くてフッターに「辞書」を出せないときだけ、同じ一覧をここから開く
+        // 狭くてフッターに「要判断」を出せないときだけ、同じ一覧をここから開く
         if compactFooter.showsReplacementsInMenu {
-            let count = snapshot.ai?.conversation?.visibleReplacementSuggestions.count ?? 0
+            let pending = snapshot.ai?.conversation?.pendingReplacementSuggestions.count ?? 0
             menu.addItem(.separator())
-            add("辞書の提案 \(count)件…", #selector(replacementsPressed))
+            add("未確定の辞書の提案 \(pending)件…", #selector(replacementsPressed))
         }
         return menu
     }
@@ -1023,7 +1023,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     @objc private func retrySavePressed() { onRetrySave?() }
     @objc private func pausePressed() { onPauseResume?() }
     @objc private func openPressed() { onOpenMarkdown?() }
-    /// フッターの「辞書」。もう一度押すと閉じる
+    /// フッターの「要判断」。もう一度押すと閉じる
     func showReplacementList() {
         if let popover = replacementPopover, popover.isShown { popover.close(); return }
         let popover = AIReplacementPopover()
@@ -1036,10 +1036,11 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     }
     func updateReplacementList() {
         guard let popover = replacementPopover else { return }
-        let suggestions = snapshot.ai?.conversation?.visibleReplacementSuggestions ?? []
-        // 別の会議を開いた・提案の無い会議になったときは閉じる
+        // 未確定の提案だけを並べる。決めた提案は返事の行の下に残る
+        let suggestions = snapshot.ai?.readOnly == true ? [] : snapshot.ai?.conversation?.pendingReplacementSuggestions ?? []
+        // 全部決めた・別の会議を開いた・読み取り専用になったときは閉じる
         guard !suggestions.isEmpty else { popover.close(); replacementPopover = nil; return }
-        popover.update(suggestions, editable: snapshot.ai?.readOnly != true)
+        popover.update(suggestions, editable: true)
     }
     @objc func filterPressed() {
         if let popover = filterPopover, popover.isShown { popover.close(); return }

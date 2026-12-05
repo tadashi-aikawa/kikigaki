@@ -15,6 +15,16 @@ class AIFooterButton: HoverButton {
     var symbolName: String
     var tint = Washi.red
     var visibleLabel: String?
+    /// アイコンの右上に出す数。0なら出さない。フッターの「要判断」が、まだ決めていない提案の数に使う
+    var badgeCount = 0 { didSet { if oldValue != badgeCount { needsDisplay = true } } }
+    /// 数のバッジの枠。アイコンの右上に重ねる。2桁は横に伸ばす
+    var countBadgeFrame: NSRect {
+        let text = badgeCount > 99 ? "99+" : String(badgeCount)
+        let width = max(14, ceil((text as NSString).size(withAttributes: [.font: Self.badgeFont]).width) + 8)
+        // ボタンの幅からはみ出さない。2桁以上は左へ寄せてアイコンに重ねる
+        return NSRect(x: min(bounds.midX + 3, bounds.width - width), y: AIFooterMetrics.iconCenterY + 2, width: width, height: 14)
+    }
+    static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
     init(symbol: String, label: String) {
         symbolName = symbol
         super.init(frame: .zero)
@@ -37,6 +47,15 @@ class AIFooterButton: HoverButton {
             let attributes: [NSAttributedString.Key: Any] = [.font: AIFooterMetrics.labelFont, .foregroundColor: Washi.muted]
             let label = visibleLabel as NSString
             label.draw(at: NSPoint(x: (bounds.width - label.size(withAttributes: attributes).width) / 2, y: AIFooterMetrics.labelY), withAttributes: attributes)
+        }
+        if badgeCount > 0 {
+            let frame = countBadgeFrame
+            Washi.red.setFill()
+            NSBezierPath(roundedRect: frame, xRadius: frame.height / 2, yRadius: frame.height / 2).fill()
+            let text = (badgeCount > 99 ? "99+" : String(badgeCount)) as NSString
+            let attributes: [NSAttributedString.Key: Any] = [.font: Self.badgeFont, .foregroundColor: NSColor.white]
+            let size = text.size(withAttributes: attributes)
+            text.draw(at: NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2), withAttributes: attributes)
         }
     }
 }
@@ -252,13 +271,13 @@ final class AICompactFooter: NSStackView {
     private let rule = NSView()
     let confirmation = AIFooterCount()
     let warning = AIFooterButton(symbol: "exclamationmark.triangle", label: "警告")
-    /// 表示中の会議の置換辞書の提案の一覧を開く。提案が1件でもあれば出す。
-    /// 却下も登録もしない提案がふつうなので、未決の件数で急かさず、薄墨で総数だけを出す
-    let replacements = AIFooterButton(symbol: "character.book.closed", label: "辞書の提案")
+    /// 「要判断」。表示中の会議の未確定の置換辞書の提案の一覧を開く。未確定が1件でもあれば出す。
+    /// 隣の「要返答」と同じく、出ていること自体が合図になる。アイコンは薄墨のまま、数を右上の赤いバッジで出す
+    let replacements = AIFooterButton(symbol: "character.book.closed", label: "未確定の辞書の提案")
     var onShowReplacements: (() -> Void)?
-    /// 表示中の会議に提案があるか。ボタンを出すかは幅も見て `layout` で決める
+    /// 表示中の会議に未確定の提案があるか。ボタンを出すかは幅も見て `layout` で決める
     var hasReplacementSuggestions = false { didSet { if oldValue != hasReplacementSuggestions { needsLayout = true } } }
-    /// 宛先ボタンの最小幅112ptを切るほど狭いときは「辞書」を出さず、「…」のメニューから一覧を開く
+    /// 宛先ボタンの最小幅112ptを切るほど狭いときは「要判断」を出さず、「…」のメニューから一覧を開く
     var showsReplacementsInMenu: Bool { hasReplacementSuggestions && replacements.isHidden }
     let more = AIFooterButton(symbol: "ellipsis", label: "その他の操作")
     let pin = AIFooterButton(symbol: "pin", label: "最前面に固定")
@@ -342,13 +361,16 @@ final class AICompactFooter: NSStackView {
         confirmation.callback = { [weak self] in
             if let first = matching.first { self?.onSelect?(AIBadgeKind.confirmation.rowID(first)) }
         }
-        let suggestions = state.ai?.conversation?.visibleReplacementSuggestions.count ?? 0
-        hasReplacementSuggestions = suggestions > 0
-        let replacementsLabel = "辞書 \(suggestions)"
-        if replacements.visibleLabel != replacementsLabel {
-            replacements.visibleLabel = replacementsLabel
-            replacements.toolTip = "辞書の提案 \(suggestions)件を一覧で見る"
-            replacements.setAccessibilityLabel("辞書の提案 \(suggestions)件、一覧を開く")
+        // 「要判断」は、まだ決めていない提案がある間だけ出す。出ていること自体が合図で、数はアイコンの右上に出す。
+        // 読み取り専用の会議では決められないので出さない
+        let pending = state.ai?.readOnly == true ? 0 : state.ai?.conversation?.pendingReplacementSuggestions.count ?? 0
+        hasReplacementSuggestions = pending > 0
+        replacements.badgeCount = pending
+        let replacementsTip = "未確定の辞書の提案 \(pending)件を一覧で見る"
+        if replacements.visibleLabel != "要判断" || replacements.toolTip != replacementsTip {
+            replacements.visibleLabel = "要判断"
+            replacements.toolTip = replacementsTip
+            replacements.setAccessibilityLabel("未確定の辞書の提案 \(pending)件、一覧を開く")
             replacements.needsDisplay = true
         }
         let failures = questions.filter { $0.state == .failed || $0.state == .deliveryUnknown }
@@ -381,7 +403,7 @@ final class AICompactFooter: NSStackView {
         updateReplacementsVisibility()
         super.layout()
     }
-    /// 「辞書」を足しても宛先ボタンに112ptを残せるときだけ出す。
+    /// 「要判断」を足しても宛先ボタンに112ptを残せるときだけ出す。
     /// 要返答・警告・議事録・画面の記録が並ぶ狭いウィンドウで、宛先ボタンを押し潰さないため
     /// 宛先の欄の最小幅は、手動の行の宛先ボタン112ptに ▶ と間隔を足した幅
     private func updateReplacementsVisibility() {

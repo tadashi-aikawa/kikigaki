@@ -147,25 +147,59 @@ extension AppKitTests {
         var decided: [String] = []
         list.onDecide = { decided.append("\($0) \($1.rawValue)") }
         list.update([suggestion], editable: true)
-        #expect(list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][却下]"])
-        #expect(list.height() == 48)
-        let buttons = list.subviews.compactMap { $0 as? AIActionButton }.filter { !$0.isHidden }
-        #expect(buttons.map(\.title).sorted() == ["却下", "登録"])
-        buttons.first { $0.title == "却下" }?.callback?()
-        #expect(decided == ["\(id(request)) rejected"])
-        // 読み取り専用と決めた後は、ボタンの代わりに決定を出す
+        list.frame = NSRect(x: 0, y: 0, width: 560, height: list.height(for: 560)); list.layoutSubtreeIfNeeded()
+        #expect(list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][この会議だけ][却下]"])
+        #expect(list.height(for: 560) == 48)
+        // 3つの決定は右端の1本のカプセルに、左から「登録」「この会議だけ」「却下」の順で隙間なく並ぶ
+        let capsule = try #require(list.decisionCapsules.first)
+        #expect(!capsule.isHidden && capsule.frame.maxX == 560)
+        #expect(capsule.segments.map(\.title) == ["登録", "この会議だけ", "却下"])
+        #expect(zip(capsule.segments, capsule.segments.dropFirst()).allSatisfy { $0.frame.maxX == $1.frame.minX })
+        #expect(capsule.segments.last?.frame.maxX == capsule.bounds.width)
+        #expect(capsule.segments.map(\.toolTip) == AIDecisionCapsule.tips)
+        // 決めると次の提案が同じ位置へ詰まるので、ダブルクリックの2回目を受けない
+        #expect(capsule.segments.filter { !$0.ignoresMultiClick }.isEmpty)
+        // 時刻の列は置かない。根拠の時刻と発言は語の組のツールチップで読む
+        #expect(list.subviews.compactMap { $0 as? NSTextField }.allSatisfy { $0.isHidden || !$0.stringValue.contains(":") })
+        let pair = try #require(list.pairViews.first)
+        #expect(pair.toolTip?.contains("キーで引く話なので聞き違い") == true)
+        // 返事の下では返事の行へ移る先が無いので、語の組は押せず、読み上げでも文字として扱う
+        #expect(!pair.isEnabled && pair.frame.minX == -AIReplacementPair.inset)
+        #expect(pair.accessibilityRole() == .staticText)
+        // 狭いウィンドウで文字を拡大すると、カプセルを語の組の下へ回し、語の組を潰さない
+        list.setTextScale(2)
+        let narrow: CGFloat = 296
+        #expect(abs(list.height(for: narrow) - (20 + 52) * 2) < 0.001)
+        list.frame = NSRect(x: 0, y: 0, width: narrow, height: list.height(for: narrow)); list.layoutSubtreeIfNeeded()
+        // 語の組は行の幅いっぱいを使い、収まらない分だけ末尾を省く
+        #expect(pair.frame.maxX == min(narrow, pair.frame.minX + pair.intrinsicContentSize.width))
+        #expect(capsule.frame.minX == 0 && capsule.frame.minY >= pair.frame.maxY)
+        // カプセルが行の幅に収まらない分は、カプセルだけ倍率を下げて「却下」を右端で切らない
+        #expect(capsule.frame.maxX <= narrow && capsule.scale < 2)
+        // 決めても行の高さは変わらない。書き起こしがずれないため
+        let decidedAt = list.height(for: narrow)
+        var meetingOnly = suggestion
+        try meetingOnly.decide(.meetingOnly, at: Date())
+        list.update([meetingOnly], editable: true)
+        #expect(list.height(for: narrow) == decidedAt)
+        list.setTextScale(1)
+        list.update([suggestion], editable: true)
+        capsule.segments[2].callback?()
+        capsule.segments[1].callback?()
+        #expect(decided == ["\(id(request)) rejected", "\(id(request)) meeting_only"])
+        // 読み取り専用と決めた後は、ボタンの代わりに決定を出す。まだ決めていない提案は「未確定」
         list.update([suggestion], editable: false)
-        #expect(list.displayedLines == ["ハッシュアップ → ハッシュマップ · この会議だけ"])
+        #expect(list.displayedLines == ["ハッシュアップ → ハッシュマップ · 未確定"])
         try session.decideReplacement(id(request), .rejected)
         list.update([try #require(session.replacementSuggestion(id(request)))], editable: true)
         #expect(list.displayedLines == ["ハッシュアップ → ハッシュマップ · 却下"])
         list.setTextScale(1.5)
-        #expect(list.height() == 72)
+        #expect(list.height(for: 560) == 72)
         list.update([], editable: true)
-        #expect(list.height() == 0 && list.isEmpty)
+        #expect(list.height(for: 560) == 0 && list.isEmpty)
     }
 
-    @Test func フッターの辞書から会議の提案の一覧を開き返事の行へ移り決められる() async throws {
+    @Test func フッターの要判断から未確定の提案の一覧を開き返事の行へ移り決められる() async throws {
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let suite = "ReplacementSuggestionAppTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -186,9 +220,13 @@ extension AppKitTests {
         controller.apply(session.snapshot)
         window.contentView?.layoutSubtreeIfNeeded()
         #expect(!footer.replacements.isHidden)
-        #expect(footer.replacements.visibleLabel == "辞書 2")
+        // アイコンの右上の数は、まだ決めていない提案の数
+        #expect(footer.replacements.visibleLabel == "要判断")
+        #expect(footer.replacements.badgeCount == 2)
+        #expect(footer.replacements.countBadgeFrame.maxX <= footer.replacements.bounds.width)
         #expect(footer.replacements.tint == Washi.muted)
-        #expect(footer.replacements.accessibilityLabel() == "辞書の提案 2件、一覧を開く")
+        #expect(footer.replacements.accessibilityLabel() == "未確定の辞書の提案 2件、一覧を開く")
+        #expect(footer.replacements.toolTip == "未確定の辞書の提案 2件を一覧で見る")
 
         var decided: [String] = [], selected: [String] = []
         controller.onDecideReplacement = { decided.append("\($0) \($1.rawValue)") }
@@ -196,11 +234,16 @@ extension AppKitTests {
         footer.replacements.callback?()
         let popover = try #require(controller.replacementPopover)
         #expect(popover.isShown)
-        #expect(popover.list.headingText == "辞書の提案 2件")
+        #expect(popover.list.headingText == "辞書の提案")
         // 長い語で末尾が省かれても、ツールチップで正しい語まで確かめられる
-        let pairs = popover.list.subviews.compactMap { $0 as? NSTextField }.compactMap(\.toolTip)
-        #expect(pairs.contains { $0.hasPrefix("ハッシュアップ → ハッシュマップ\n") })
-        #expect(popover.list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][却下]", "時期リリース → 次期リリース [登録][却下]"])
+        #expect(popover.list.pairViews.compactMap(\.toolTip).contains { $0.hasPrefix("ハッシュアップ → ハッシュマップ\n") })
+        #expect(popover.list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][この会議だけ][却下]",
+                                                "時期リリース → 次期リリース [登録][この会議だけ][却下]"])
+        // 幅440ptで語の組を省かずに出し、カプセルを右端で切らない。返事の行へ移れる語の組は押せる
+        for (pair, capsule) in zip(popover.list.pairViews, popover.list.decisionCapsules) {
+            #expect(pair.isEnabled && pair.accessibilityRole() == .button && pair.frame.width == pair.intrinsicContentSize.width)
+            #expect(pair.frame.maxX < capsule.frame.minX && capsule.frame.maxX <= popover.list.bounds.width)
+        }
         if let output = ProcessInfo.processInfo.environment["KIKIGAKI_STATE_CAPTURE"] {
             for (name, view) in [("replacement-popover", popover.list.superview?.superview?.superview),
                                  ("replacement-footer", footer as NSView?)] {
@@ -210,25 +253,30 @@ extension AppKitTests {
                     .write(to: URL(fileURLWithPath: output).appendingPathComponent(name + ".png"))
             }
         }
-        popover.list.subviews.compactMap { $0 as? AIActionButton }.first { !$0.isHidden && $0.title == "登録" }?.callback?()
+        popover.list.decisionCapsules.first?.segments.first { $0.title == "登録" }?.callback?()
         #expect(decided == ["\(id(request)) registered"])
 
-        // 決めると開いたまま一覧が追従する
+        // 決めた提案は開いたまま一覧から消える
         try session.decideReplacement(id(request), .rejected)
         controller.apply(session.snapshot)
-        #expect(popover.list.displayedLines.first == "ハッシュアップ → ハッシュマップ · 却下")
+        #expect(popover.list.displayedLines == ["時期リリース → 次期リリース [登録][この会議だけ][却下]"])
+        #expect(footer.replacements.badgeCount == 1)
         // 行のクリックで、提案が付いた返事の行へ移って閉じる
-        popover.list.select(1)
+        popover.list.select(0)
         #expect(selected == [request.id.uuidString + "/reply"])
         #expect(!popover.isShown)
 
-        // 読み取り専用の会議では決定だけを出す
+        // 読み取り専用の会議では決められないので「要判断」を出さない
         var readOnly = session.snapshot
         readOnly.ai?.readOnly = true
         controller.apply(readOnly)
-        footer.replacements.callback?()
-        #expect(controller.replacementPopover?.list.displayedLines.last == "時期リリース → 次期リリース · この会議だけ")
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(footer.replacements.isHidden && !footer.hasReplacementSuggestions)
+        controller.apply(session.snapshot)
+        window.contentView?.layoutSubtreeIfNeeded()
         // 開いている間にもう一度クリックすると閉じる
+        footer.replacements.callback?()
+        #expect(controller.replacementPopover?.isShown == true)
         footer.replacements.callback?()
         #expect(controller.replacementPopover?.isShown == false)
         // 要返答・警告・議事録が並ぶ420ptでは、手動の行に137ptを残せないので「…」から開く
@@ -239,17 +287,39 @@ extension AppKitTests {
         #expect(footer.replacements.isHidden && footer.showsReplacementsInMenu)
         #expect(footer.manualDestination.frame.width >= 112)
         let item = try #require(controller.footerMenu().items.last)
-        #expect(item.title == "辞書の提案 2件…")
+        #expect(item.title == "未確定の辞書の提案 1件…")
         #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
         #expect(controller.replacementPopover?.isShown == true)
-        #expect(controller.replacementPopover?.list.displayedLines.count == 2)
-        controller.replacementPopover?.close()
-        // 別の会議へ切り替えると閉じ、提案の無い会議では「辞書」を出さない
-        footer.replacements.callback?()
+        #expect(controller.replacementPopover?.list.displayedLines.count == 1)
+        // 全部決めると一覧を閉じ、「要判断」も「…」の項目も出さない
+        try session.decideReplacement("\(request.id)/replacement/2", .meetingOnly)
+        controller.apply(session.snapshot)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(controller.replacementPopover == nil)
+        #expect(footer.replacements.isHidden && !footer.hasReplacementSuggestions && !footer.showsReplacementsInMenu)
+        #expect(!controller.footerMenu().items.contains { $0.title.hasPrefix("未確定の辞書の提案") })
+    }
+
+    @Test func 別の会議へ切り替えると要判断の一覧を閉じる() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "ReplacementSuggestionAppTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = session(root)
+        let controller = TranscriptWindowController(shouldReduceMotion: { true }, minutesDefaults: defaults, textDefaults: defaults)
+        let window = try #require(controller.window)
+        window.setFrameAutosaveName("")
+        window.setFrameOrigin(NSPoint(x: 20000, y: 20000)); window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let request = try await submit(session)
+        try suggest(session, request, misheard: "ハッシュアップ", correct: "ハッシュマップ")
+        controller.apply(session.snapshot)
+        window.contentView?.layoutSubtreeIfNeeded()
+        controller.compactFooter.replacements.callback?()
         #expect(controller.replacementPopover?.isShown == true)
         controller.apply(SessionSnapshot())
         #expect(controller.replacementPopover == nil)
-        #expect(footer.replacements.isHidden && !footer.hasReplacementSuggestions)
+        #expect(controller.compactFooter.replacements.isHidden && !controller.compactFooter.hasReplacementSuggestions)
     }
 }
 }
