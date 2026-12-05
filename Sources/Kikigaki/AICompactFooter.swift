@@ -104,15 +104,17 @@ final class AIFooterDestination: HoverButton {
         filled ? Washi.red.withAlphaComponent(isEnabled ? 1 : 0.55) : Washi.paper.withAlphaComponent(0.6)
     }
     var statusWidth: CGFloat { (displayText as NSString).size(withAttributes: [.font: statusFont]).width }
-    /// 宛先に添えるバッジ。「話者を推定」「辞書を提案」の順。ボタンの高さ20ptに収め、幅が足りないときは宛先名を先に省く。
+    /// 宛先に添える印。「話者を推定」「辞書を提案」の順。宛先名に幅を残すよう、文字を出さずアイコンだけにする。
+    /// 幅が足りないときは宛先名を先に省く。
     var chips: [String] {
         SpeakerEstimationChip.texts(identifySpeakers: destination?.identifySpeakers == true,
                                     suggestReplacements: destination?.suggestReplacements == true)
     }
     var showsSpeakerEstimation: Bool { chips.contains(SpeakerEstimationChip.text) }
-    static let chipHeight: CGFloat = 14
-    static func chipWidth(_ text: String) -> CGFloat { SpeakerEstimationChip.size(text).width }
-    private var chipsWidth: CGFloat { drawnChips.map { Self.chipWidth($0) + 6 }.reduce(0, +) }
+    static func chipWidth(_ text: String) -> CGFloat { SpeakerEstimationChip.iconSize(text).width }
+    /// 印どうしの間と、名前と印の間
+    static let chipGap = SpeakerEstimationChip.iconGap
+    private var chipsWidth: CGFloat { drawnChips.map { Self.chipWidth($0) + Self.chipGap }.reduce(0, +) }
     /// バッジを入れても宛先名に残す幅。これを切るほど狭いボタンではバッジを後ろから省き、読み上げとツールチップに残す。
     static let minimumNameWidth: CGFloat = 36
     private var nameStart: CGFloat { destination == nil ? 32 : 53 }
@@ -123,7 +125,7 @@ final class AIFooterDestination: HoverButton {
     var drawnChips: [String] {
         var chips = chips
         while !chips.isEmpty,
-              nameEndWithoutChip - nameStart - chips.map({ Self.chipWidth($0) + 6 }).reduce(0, +) < Self.minimumNameWidth {
+              nameEndWithoutChip - nameStart - chips.map({ Self.chipWidth($0) + Self.chipGap }).reduce(0, +) < Self.minimumNameWidth {
             chips.removeLast()
         }
         return chips
@@ -136,10 +138,11 @@ final class AIFooterDestination: HoverButton {
     /// 名前の直後から左詰めで並べる。名前が省かれるときは欄の右端の直後
     var chipFrames: [NSRect] {
         let name = nameFrame
-        var x = name.minX + min(name.width, ceil((destinationName as NSString).size(withAttributes: [.font: nameFont]).width)) + 6
+        var x = name.minX + min(name.width, ceil((destinationName as NSString).size(withAttributes: [.font: nameFont]).width)) + Self.chipGap
         return drawnChips.map { text in
-            let frame = NSRect(x: x, y: bounds.midY - Self.chipHeight / 2, width: Self.chipWidth(text), height: Self.chipHeight)
-            x = frame.maxX + 6
+            let size = SpeakerEstimationChip.iconSize(text)
+            let frame = NSRect(x: x, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+            x = frame.maxX + Self.chipGap
             return frame
         }
     }
@@ -158,7 +161,7 @@ final class AIFooterDestination: HoverButton {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { false }
     override var intrinsicContentSize: NSSize {
-        let chip = chips.map { Self.chipWidth($0) + 6 }.reduce(0, +)
+        let chip = chips.map { Self.chipWidth($0) + Self.chipGap }.reduce(0, +)
         return NSSize(width: min(320 + chip, (destinationName as NSString).size(withAttributes: [.font: nameFont]).width + 110 + chip),
                       height: 20)
     }
@@ -212,9 +215,10 @@ final class AIFooterDestination: HoverButton {
         (destinationName as NSString).draw(in: nameFrame, withAttributes: [
             .font: nameFont, .foregroundColor: destination == nil && !filled ? Washi.muted : foreground,
             .paragraphStyle: paragraph])
-        // 朱の塗りのボタンでは、バッジの文字と輪郭を白にする。無効時は薄墨。
+        // 印はAIの紫。朱の塗りのボタンでは白にする。無効時は薄墨。
         for (text, frame) in zip(drawnChips, chipFrames) {
-            SpeakerEstimationChip.draw(in: frame, color: !isEnabled ? Washi.muted : filled ? .white : nil, text: text)
+            SpeakerEstimationChip.drawIcon(in: frame, text: text,
+                                           color: !isEnabled ? Washi.muted : filled ? .white : Washi.ai.background)
         }
         let statusX = bounds.width - 7 - (automatic ? 13 : 0) - statusWidth
         (displayText as NSString).draw(at: NSPoint(x: statusX, y: bounds.midY - 6),

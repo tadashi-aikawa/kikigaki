@@ -116,8 +116,8 @@ extension AppKitTests {
         content.layoutSubtreeIfNeeded()
         for button in [footer.automaticDestination, footer.manualDestination] {
             let chip = try #require(button.chipFrame)
-            #expect(chip.height == 14 && chip.minY >= 0 && chip.maxY <= button.bounds.height)
-            #expect(chip.minX >= button.nameFrame.minX + 6 && chip.maxX <= button.nameFrame.maxX + 6 + chip.width)
+            #expect(chip.height <= 16 && chip.minY >= 0 && chip.maxY <= button.bounds.height)
+            #expect(chip.minX >= button.nameFrame.minX + AIFooterDestination.chipGap && chip.maxX <= button.nameFrame.maxX + AIFooterDestination.chipGap + chip.width)
             #expect(button.accessibilityLabel()?.contains("話者名を推定") == true)
         }
         // 狭い窓でも札は残し、長い宛先名のほうを省く。
@@ -175,10 +175,10 @@ extension AppKitTests {
             #expect(button.accessibilityLabel()?.contains("置換辞書を提案") == true)
             let frames = button.chipFrames
             #expect(frames.count == button.drawnChips.count)
-            for (left, right) in zip(frames, frames.dropFirst()) { #expect(left.maxX + 6 == right.minX) }
+            for (left, right) in zip(frames, frames.dropFirst()) { #expect(left.maxX + AIFooterDestination.chipGap == right.minX) }
             if let last = frames.last {
                 let statusX = button.bounds.width - 7 - (button.automatic ? 13 : 0) - button.statusWidth
-                #expect(last.maxX <= statusX && last.height == 14)
+                #expect(last.maxX <= statusX && last.height <= 16)
             }
             #expect(button.nameFrame.width >= AIFooterDestination.minimumNameWidth || button.drawnChips.isEmpty)
         }
@@ -220,8 +220,8 @@ extension AppKitTests {
         let button = AIFooterDestination(automatic: false)
         button.update(.init(slot: 1, name: "議事録", identifySpeakers: true, suggestReplacements: true),
                       schedule: AIScheduleViewState(), waiting: false, preparing: false, now: Date())
-        let first = AIFooterDestination.chipWidth(SpeakerEstimationChip.text) + 6
-        let second = AIFooterDestination.chipWidth(SpeakerEstimationChip.replacementText) + 6
+        let first = AIFooterDestination.chipWidth(SpeakerEstimationChip.text) + AIFooterDestination.chipGap
+        let second = AIFooterDestination.chipWidth(SpeakerEstimationChip.replacementText) + AIFooterDestination.chipGap
         // 手動のボタンは状態の文字が無いとき、宛先名の欄が53ptから幅-7ptまで。
         let base = 53 + 7 + AIFooterDestination.minimumNameWidth
         func chips(at width: CGFloat) -> [String] {

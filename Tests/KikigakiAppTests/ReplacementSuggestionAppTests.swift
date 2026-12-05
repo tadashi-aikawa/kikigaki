@@ -8,7 +8,7 @@ import KikigakiAIIO
 
 extension AppKitTests {
 @Suite(.serialized) @MainActor struct ReplacementSuggestionAppTests {
-    private func session(_ root: URL, enabled: Bool = true) -> MeetingSession {
+    private func session(_ root: URL, enabled: Bool = true, long: Bool = false) -> MeetingSession {
         let fake = FakeHerdr()
         let store = AIRecordStore(directory: root, makeHerdr: { AIHerdr(run: { try await fake.run($0, $1) }) })
         var configured = ResolvedConfig(config: KikigakiConfig(), home: root)
@@ -16,8 +16,10 @@ extension AppKitTests {
             suggestReplacements: enabled), home: root)]
         let session = MeetingSession(testingRecordingAt: root.appendingPathComponent("meeting.md"),
             config: configured, aiStore: store, recordedSamples: 16000, diarizationEnabled: true)
+        // 長い語の組の一覧を確かめるときは、実機で末尾を省かれた長さの語を本文に置く
+        let text = long ? "プレジェクトリクトリー名とプレジェクトリフトリームの話。" : "時期リリースで。"
         session.publishForTesting(tokens: [.init(text: "ハッシュアップで持てば。", phraseId: 0, start: 0, end: 0.3),
-                                          .init(text: "時期リリースで。", phraseId: 1, start: 0.5, end: 0.8)],
+                                          .init(text: text, phraseId: 1, start: 0.5, end: 0.8)],
             speakers: [0, 2], elapsed: 1)
         return session
     }
@@ -149,33 +151,35 @@ extension AppKitTests {
         list.update([suggestion], editable: true)
         list.frame = NSRect(x: 0, y: 0, width: 560, height: list.height(for: 560)); list.layoutSubtreeIfNeeded()
         #expect(list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][この会議だけ][却下]"])
-        #expect(list.height(for: 560) == 48)
+        // 見出し22ptと、変更前と変更後の20ptずつの2行に、間の1ptと上下の余白5ptずつ
+        #expect(abs(list.height(for: 560) - (22 + 51)) < 0.001)
         // 3つの決定は右端の1本のカプセルに、左から「登録」「この会議だけ」「却下」の順で隙間なく並ぶ
         let capsule = try #require(list.decisionCapsules.first)
         #expect(!capsule.isHidden && capsule.frame.maxX == 560)
+        #expect(abs(capsule.frame.midY - (list.pairViews[0].frame.midY)) < 0.001)
         #expect(capsule.segments.map(\.title) == ["登録", "この会議だけ", "却下"])
         #expect(zip(capsule.segments, capsule.segments.dropFirst()).allSatisfy { $0.frame.maxX == $1.frame.minX })
         #expect(capsule.segments.last?.frame.maxX == capsule.bounds.width)
         #expect(capsule.segments.map(\.toolTip) == AIDecisionCapsule.tips)
         // 決めると次の提案が同じ位置へ詰まるので、ダブルクリックの2回目を受けない
         #expect(capsule.segments.filter { !$0.ignoresMultiClick }.isEmpty)
-        // 時刻の列は置かない。根拠の時刻と発言は語の組のツールチップで読む
+        // 時刻の列は置かない。根拠の時刻と発言は2行のツールチップで読む
         #expect(list.subviews.compactMap { $0 as? NSTextField }.allSatisfy { $0.isHidden || !$0.stringValue.contains(":") })
         let pair = try #require(list.pairViews.first)
         #expect(pair.toolTip?.contains("キーで引く話なので聞き違い") == true)
-        // 返事の下では返事の行へ移る先が無いので、語の組は押せず、読み上げでも文字として扱う
-        #expect(!pair.isEnabled && pair.frame.minX == -AIReplacementPair.inset)
-        #expect(pair.accessibilityRole() == .staticText)
-        // 狭いウィンドウで文字を拡大すると、カプセルを語の組の下へ回し、語の組を潰さない
+        // 2行は見出しと同じ左端から、カプセルの手前12ptまでを使う
+        #expect(pair.frame.minX == 0 && pair.frame.maxX == capsule.frame.minX - 12)
+        #expect(pair.lineCounts(for: pair.frame.width) == (1, 1))
+        // 返事の下では返事の行へ移る先が無いので、2行は押せず、読み上げでも文字として扱う
+        #expect(!pair.isEnabled && pair.accessibilityRole() == .staticText)
+        // 狭いウィンドウで文字を拡大すると、カプセルを2行の下へ右寄せで回し、2行に幅を全部使う
         list.setTextScale(2)
         let narrow: CGFloat = 296
-        #expect(abs(list.height(for: narrow) - (20 + 52) * 2) < 0.001)
         list.frame = NSRect(x: 0, y: 0, width: narrow, height: list.height(for: narrow)); list.layoutSubtreeIfNeeded()
-        // 語の組は行の幅いっぱいを使い、収まらない分だけ末尾を省く
-        #expect(pair.frame.maxX == min(narrow, pair.frame.minX + pair.intrinsicContentSize.width))
-        #expect(capsule.frame.minX == 0 && capsule.frame.minY >= pair.frame.maxY)
-        // カプセルが行の幅に収まらない分は、カプセルだけ倍率を下げて「却下」を右端で切らない
-        #expect(capsule.frame.maxX <= narrow && capsule.scale < 2)
+        #expect(pair.frame.minX == 0 && pair.frame.width == narrow && pair.frame.height == pair.height(for: narrow))
+        #expect(capsule.frame.maxX == narrow && capsule.frame.minY >= pair.frame.maxY)
+        // カプセルが行の幅に収まらない分は、カプセルだけ倍率を下げて「却下」を切らない
+        #expect(capsule.frame.minX >= 0 && capsule.scale < 2)
         // 決めても行の高さは変わらない。書き起こしがずれないため
         let decidedAt = list.height(for: narrow)
         var meetingOnly = suggestion
@@ -193,8 +197,12 @@ extension AppKitTests {
         try session.decideReplacement(id(request), .rejected)
         list.update([try #require(session.replacementSuggestion(id(request)))], editable: true)
         #expect(list.displayedLines == ["ハッシュアップ → ハッシュマップ · 却下"])
+        // 決めた後の決定は、カプセルがあった位置に右寄せで出す
         list.setTextScale(1.5)
-        #expect(list.height(for: 560) == 72)
+        list.frame = NSRect(x: 0, y: 0, width: 560, height: list.height(for: 560)); list.layoutSubtreeIfNeeded()
+        let status = try #require(list.statusViews.first)
+        #expect(!status.isHidden && status.frame.maxX == 560 && status.frame.minY >= pair.frame.maxY)
+        #expect(pair.decided)
         list.update([], editable: true)
         #expect(list.height(for: 560) == 0 && list.isEmpty)
     }
@@ -235,13 +243,13 @@ extension AppKitTests {
         let popover = try #require(controller.replacementPopover)
         #expect(popover.isShown)
         #expect(popover.list.headingText == "辞書の提案")
-        // 長い語で末尾が省かれても、ツールチップで正しい語まで確かめられる
-        #expect(popover.list.pairViews.compactMap(\.toolTip).contains { $0.hasPrefix("ハッシュアップ → ハッシュマップ\n") })
+        // 根拠の時刻と発言は、ツールチップで読む
+        #expect(popover.list.pairViews.compactMap(\.toolTip).allSatisfy { $0.contains("の提案 · ") })
         #expect(popover.list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][この会議だけ][却下]",
                                                 "時期リリース → 次期リリース [登録][この会議だけ][却下]"])
-        // 幅440ptで語の組を省かずに出し、カプセルを右端で切らない。返事の行へ移れる語の組は押せる
+        // 幅480ptで、2行の右にカプセルを置き、右端で切らない。返事の行へ移れる2行は押せる
         for (pair, capsule) in zip(popover.list.pairViews, popover.list.decisionCapsules) {
-            #expect(pair.isEnabled && pair.accessibilityRole() == .button && pair.frame.width == pair.intrinsicContentSize.width)
+            #expect(pair.isEnabled && pair.accessibilityRole() == .button && !pair.decided)
             #expect(pair.frame.maxX < capsule.frame.minX && capsule.frame.maxX <= popover.list.bounds.width)
         }
         if let output = ProcessInfo.processInfo.environment["KIKIGAKI_STATE_CAPTURE"] {
@@ -298,6 +306,76 @@ extension AppKitTests {
         #expect(controller.replacementPopover == nil)
         #expect(footer.replacements.isHidden && !footer.hasReplacementSuggestions && !footer.showsReplacementsInMenu)
         #expect(!controller.footerMenu().items.contains { $0.title.hasPrefix("未確定の辞書の提案") })
+    }
+
+    @Test func 長い語は省かずに折り返し要判断の一覧の幅は変えない() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "ReplacementSuggestionAppTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = session(root, long: true)
+        let controller = TranscriptWindowController(shouldReduceMotion: { true }, minutesDefaults: defaults, textDefaults: defaults)
+        let window = try #require(controller.window)
+        window.setFrameAutosaveName("")
+        window.setFrameOrigin(NSPoint(x: 20000, y: 20000)); window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let request = try await submit(session)
+        try suggest(session, request, misheard: "プレジェクトリクトリー名", correct: "プロジェクトディレクトリ名")
+        try suggest(session, request, misheard: "プレジェクトリフトリーム", correct: "プロジェクトリフトリーム")
+        controller.apply(session.snapshot)
+        window.contentView?.layoutSubtreeIfNeeded()
+        controller.compactFooter.replacements.callback?()
+        let popover = try #require(controller.replacementPopover)
+        // 実機で末尾を省かれた長さの組も、480ptの一覧の2行に省かずに収まる
+        let surface = try #require(popover.list.superview?.superview?.superview)
+        #expect(surface.frame.width == AIReplacementPopover.width)
+        for (pair, capsule) in zip(popover.list.pairViews, popover.list.decisionCapsules) {
+            #expect(pair.frame.height == pair.height(for: pair.frame.width) && pair.frame.maxX < capsule.frame.minX)
+            #expect(capsule.frame.maxX <= popover.list.bounds.width)
+        }
+        if let output = ProcessInfo.processInfo.environment["KIKIGAKI_STATE_CAPTURE"],
+           let view = popover.list.superview?.superview?.superview,
+           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try bitmap.representation(using: NSBitmapImageRep.FileType.png, properties: [:])?
+                .write(to: URL(fileURLWithPath: output).appendingPathComponent("replacement-popover-long.png"))
+        }
+        // 決めて行が消えても、一覧の幅は変わらず、残りの行のカプセルは横へ動かない
+        let capsuleX = popover.list.decisionCapsules[1].frame.minX
+        let pending = session.snapshot.ai?.conversation?.visibleReplacementSuggestions ?? []
+        try session.decideReplacement(id(request), .meetingOnly)
+        controller.apply(session.snapshot)
+        #expect(popover.list.displayedLines.count == 1 && surface.frame.width == AIReplacementPopover.width)
+        #expect(popover.list.decisionCapsules[0].frame.minX == capsuleX)
+        // 返事の下の狭い幅で文字を拡大すると、収まらない語は2行の中で折り返す。末尾は省かない
+        let list = AIReplacementListView()
+        list.update(session.snapshot.ai?.conversation?.visibleReplacementSuggestions ?? [], editable: true)
+        list.setTextScale(2)
+        let narrow: CGFloat = 296
+        list.frame = NSRect(x: 0, y: 0, width: narrow, height: list.height(for: narrow)); list.layoutSubtreeIfNeeded()
+        let pair = try #require(list.pairViews.first)
+        #expect(pair.lineCounts(for: pair.frame.width).after >= 2)
+        #expect(pair.frame.height == pair.height(for: pair.frame.width) && pair.frame.maxY <= list.frame.height)
+        // 決めて正しい語が細字になっても、どの幅でも行の高さは決める前と変わらない
+        let before = AIReplacementListView()
+        before.update(pending, editable: true)
+        before.setTextScale(2)
+        for width in stride(from: CGFloat(200), through: 480, by: 7) {
+            #expect(list.height(for: width) == before.height(for: width), "\(width)")
+        }
+        if let output = ProcessInfo.processInfo.environment["KIKIGAKI_STATE_CAPTURE"] {
+            for (name, width, scale) in [("replacement-flow-480", CGFloat(480), CGFloat(1)), ("replacement-flow-296x2", 296, 2)] {
+                list.setTextScale(scale)
+                let surface = NSView(frame: NSRect(x: 0, y: 0, width: width + 32, height: list.height(for: width) + 24))
+                Washi.surface(surface, color: Washi.paper)
+                surface.addSubview(list)
+                list.frame = NSRect(x: 16, y: 12, width: width, height: list.height(for: width)); list.layoutSubtreeIfNeeded()
+                guard let bitmap = surface.bitmapImageRepForCachingDisplay(in: surface.bounds) else { continue }
+                surface.cacheDisplay(in: surface.bounds, to: bitmap)
+                try bitmap.representation(using: NSBitmapImageRep.FileType.png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: output).appendingPathComponent(name + ".png"))
+            }
+        }
     }
 
     @Test func 別の会議へ切り替えると要判断の一覧を閉じる() async throws {

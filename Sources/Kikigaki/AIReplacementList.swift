@@ -6,12 +6,13 @@ import KikigakiCore
 /// 提案はその会議にだけ当たっている。「登録」で辞書ファイルへ書き、「この会議だけ」で辞書へ書かずにそのまま残し、
 /// 「却下」でその会議でも元の文字へ戻す。
 /// 会話の参加者がみんなで読む行なので、文字には表示中の倍率を掛ける。
+/// 1件は変更前と変更後の2行で、語は省かずに折り返す。決める前に何へ置き換わるのかを必ず読めるようにするため
 final class AIReplacementListView: NSView {
     override var isFlipped: Bool { true }
     var onDecide: ((String, AIReplacementSuggestion.Decision) -> Void)?
-    /// 行の「聞き違い → 正しい語」のクリック。フッターの一覧で、提案が付いた返事の行へ移るときだけ渡す
+    /// 2行のクリック。フッターの一覧で、提案が付いた返事の行へ移るときだけ渡す
     var onSelect: ((AIReplacementSuggestion) -> Void)? {
-        didSet { lines.forEach { $0.pair.jumpsToReply = onSelect != nil }; needsLayout = true }
+        didSet { lines.forEach { $0.pair.jumpsToReply = onSelect != nil } }
     }
     var headingText: String {
         get { heading.stringValue }
@@ -22,6 +23,8 @@ final class AIReplacementListView: NSView {
     private var textScale: CGFloat = 1
     private let heading = Washi.label("辞書の提案", size: 12, color: Washi.muted)
     private var lines: [Line] = []
+    /// 件と件の間の罫の位置
+    private var rules: [CGFloat] = []
 
     private final class Line {
         let pair: AIReplacementPair
@@ -50,11 +53,10 @@ final class AIReplacementListView: NSView {
     }
     /// 検証用。行ごとの決定のカプセル
     var decisionCapsules: [AIDecisionCapsule] { lines.prefix(suggestions.count).map(\.decisions) }
-    /// 検証用。行ごとの「聞き違い → 正しい語」
+    /// 検証用。行ごとの変更前と変更後の2行
     var pairViews: [AIReplacementPair] { lines.prefix(suggestions.count).map(\.pair) }
-
-    /// 行の文字の左端。返事の行へ移れる一覧では、ホバーの陰を文字の外へ広げる分だけ下げる
-    private var leading: CGFloat { onSelect == nil ? 0 : AIReplacementPair.inset * textScale }
+    /// 検証用。行ごとの決定の文字
+    var statusViews: [NSTextField] { lines.prefix(suggestions.count).map(\.status) }
 
     func update(_ suggestions: [AIReplacementSuggestion], editable: Bool) {
         self.suggestions = suggestions; self.editable = editable
@@ -70,9 +72,10 @@ final class AIReplacementListView: NSView {
             guard index < suggestions.count else { line.views.forEach { $0.isHidden = true }; continue }
             let suggestion = suggestions[index], event = suggestion.event
             line.pair.set(misheard: event.misheard, correct: event.correct)
-            // 長い語で末尾が省かれても、決める前に正しい語まで確かめられるよう全文を先頭に置く。根拠の時刻と発言も読める
-            // 録音中の更新で同じ文を設定し直すと、ツールチップの表示待ちが振り出しに戻る。変わったときだけ設定する
-            let tip = "\(event.misheard) → \(event.correct)\n\(suggestion.participant)の提案 · \(suggestion.evidenceLine)"
+            line.pair.decided = suggestion.decision != .pending
+            // 根拠の時刻と発言を読める。録音中の更新で同じ文を設定し直すと、ツールチップの表示待ちが振り出しに戻る。
+            // 変わったときだけ設定する
+            let tip = "\(suggestion.participant)の提案 · \(suggestion.evidenceLine)"
             if line.pair.toolTip != tip { line.pair.toolTip = tip }
             line.pair.setAccessibilityLabel("\(event.misheard)を\(event.correct)へ")
             line.status.stringValue = suggestion.label
@@ -108,84 +111,106 @@ final class AIReplacementListView: NSView {
         line.status.font = .systemFont(ofSize: 12 * textScale)
     }
 
-    private var headingHeight: CGFloat { 20 * textScale }
-    private var lineHeight: CGFloat { 28 * textScale }
-    /// カプセルを語の組の下へ回した行の高さ
-    private var stackedLineHeight: CGFloat { 52 * textScale }
-    /// 語の組に残す最小の幅。これより狭くなる行は、カプセルを語の組の下へ回す
-    private var minimumPairWidth: CGFloat { 120 * textScale }
+    private var headingHeight: CGFloat { 22 * textScale }
+    /// 1件の上下の余白
+    private var padding: CGFloat { 5 * textScale }
+    /// 2行とカプセルの間
+    private var gap: CGFloat { 12 * textScale }
+    /// 2行の欄にこれだけ残せないときは、カプセルか決定を2行の下へ回す
+    private var minimumTextWidth: CGFloat { 220 * textScale }
 
     /// カプセルに掛ける倍率。行の幅に収まらないときだけ、文字の倍率より小さくする。
     /// カプセルは押すための部品なので、読む文字より縮めてよい。議事録ペインと画像レーンを並べた狭い一覧では、
     /// 文字の倍率が100%でもはみ出すので、75%までは縮める
     private func capsuleScale(width: CGFloat) -> CGFloat {
-        let available = width - leading
         var scale = textScale
-        while scale > 0.75, AIDecisionCapsule.width(at: scale) > available { scale = max(0.75, scale - 0.05) }
+        while scale > 0.75, AIDecisionCapsule.width(at: scale) > width { scale = max(0.75, scale - 0.05) }
         return scale
     }
 
-    /// 狭いウィンドウで文字を拡大すると、カプセルと並べた語の組に幅が残らない。そのときはカプセルを下の行へ回す。
-    /// 決めた後もカプセルを出していたときと同じに判定する。決めるたびに行の高さが変わり、書き起こしがずれないため
-    private func stacks(_ line: Line, width: CGFloat) -> Bool {
-        guard editable else { return false }
-        let room = width - AIDecisionCapsule.width(at: capsuleScale(width: width)) - 12 * textScale - leading
-        return room < min(line.pair.intrinsicContentSize.width - AIReplacementPair.inset * textScale * 2, minimumPairWidth)
+    /// 1件の置き方。カプセルか決定を、2行の右に置くか下に置くか
+    private struct Placement {
+        var below: Bool
+        var textWidth: CGFloat
+        var slotHeight: CGFloat
+        var textHeight: CGFloat
+        var height: CGFloat
     }
+
+    /// 決められる一覧では、決めた後もカプセルを出していたときと同じ置き方にする。
+    /// 決めるたびに2行の折り返しや行の高さが変わり、書き起こしがずれないため
+    private func placement(_ line: Line, width: CGFloat, capsuleScale: CGFloat) -> Placement {
+        let slotWidth = editable ? AIDecisionCapsule.width(at: capsuleScale)
+            : ceil(line.status.intrinsicContentSize.width) + 4
+        let slotHeight = editable ? 22 * capsuleScale : 18 * textScale
+        let below = width - slotWidth - gap < minimumTextWidth
+        let textWidth = below ? width : width - slotWidth - gap
+        let textHeight = line.pair.height(for: textWidth)
+        let content = below ? textHeight + 6 * textScale + slotHeight : max(textHeight, slotHeight)
+        return Placement(below: below, textWidth: textWidth, slotHeight: slotHeight,
+                         textHeight: textHeight, height: padding * 2 + content)
+    }
+
     func height(for width: CGFloat) -> CGFloat {
         guard !suggestions.isEmpty else { return 0 }
-        return headingHeight + lines.prefix(suggestions.count).reduce(0) { $0 + (stacks($1, width: width) ? stackedLineHeight : lineHeight) }
+        let capsuleScale = capsuleScale(width: width)
+        return headingHeight + lines.prefix(suggestions.count).reduce(0) {
+            $0 + placement($1, width: width, capsuleScale: capsuleScale).height
+        }
     }
 
     override func layout() {
         super.layout()
-        heading.frame = NSRect(x: leading, y: 0, width: max(0, bounds.width - leading), height: 18 * textScale)
-        let capsuleScale = capsuleScale(width: bounds.width)
+        heading.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 18 * textScale)
+        let width = bounds.width
+        let capsuleScale = capsuleScale(width: width)
         var y = headingHeight
+        rules = []
         for (index, line) in lines.enumerated() where index < suggestions.count {
+            if index > 0 { rules.append(y) }
             line.decisions.scale = capsuleScale
-            defer { y += stacks(line, width: bounds.width) ? stackedLineHeight : lineHeight }
-            var right = bounds.width
-            let inset = AIReplacementPair.inset * textScale
-            if stacks(line, width: bounds.width) {
-                let pairX = leading - inset
-                let width = min(max(0, bounds.width - pairX), line.pair.intrinsicContentSize.width)
-                line.pair.frame = NSRect(x: pairX, y: y + 3 * textScale, width: width, height: 22 * textScale)
-                // 語の組の下の行に、カプセルか決定を左寄せで置く
-                let size = line.decisions.intrinsicContentSize
-                line.decisions.frame = NSRect(x: leading, y: y + 27 * textScale, width: size.width, height: size.height)
-                let statusWidth = min(ceil(line.status.intrinsicContentSize.width) + 4, max(0, bounds.width - leading))
-                line.status.alignment = .left
-                line.status.frame = NSRect(x: leading, y: y + 29 * textScale, width: statusWidth, height: 18 * textScale)
+            let place = placement(line, width: width, capsuleScale: capsuleScale)
+            defer { y += place.height }
+            let top = y + padding
+            let statusHeight = 18 * textScale
+            let statusWidth = min(ceil(line.status.intrinsicContentSize.width) + 4, width)
+            let capsule = line.decisions.intrinsicContentSize
+            if place.below {
+                line.pair.frame = NSRect(x: 0, y: top, width: place.textWidth, height: place.textHeight)
+                // 2行の下に、カプセルか決定を右寄せで置く
+                let slotTop = top + place.textHeight + 6 * textScale
+                line.decisions.frame = NSRect(x: width - capsule.width, y: slotTop, width: capsule.width, height: capsule.height)
+                line.status.frame = NSRect(x: width - statusWidth, y: slotTop + (place.slotHeight - statusHeight) / 2,
+                                           width: statusWidth, height: statusHeight)
                 continue
             }
-            line.status.alignment = .right
-            if !line.decisions.isHidden {
-                let size = line.decisions.intrinsicContentSize
-                line.decisions.frame = NSRect(x: right - size.width, y: y + (lineHeight - size.height) / 2,
-                                              width: size.width, height: size.height)
-                right -= size.width + 12 * textScale
-            } else {
-                let width = min(ceil(line.status.intrinsicContentSize.width) + 4, bounds.width / 3)
-                line.status.frame = NSRect(x: right - width, y: y + 5 * textScale, width: width, height: 18 * textScale)
-                right -= width + 12 * textScale
-            }
-            // 文字は見出しと同じ左端にそろえ、ホバーの陰はその外まで広げる
-            let pairX = leading - inset
-            let width = min(max(0, right - pairX), line.pair.intrinsicContentSize.width)
-            line.pair.frame = NSRect(x: pairX, y: y + 3 * textScale, width: width, height: 22 * textScale)
+            // 2行の右に、カプセルか決定を上下の中央で置く
+            let block = max(place.textHeight, place.slotHeight)
+            line.pair.frame = NSRect(x: 0, y: top + (block - place.textHeight) / 2, width: place.textWidth, height: place.textHeight)
+            line.decisions.frame = NSRect(x: width - capsule.width, y: top + (block - capsule.height) / 2,
+                                          width: capsule.width, height: capsule.height)
+            line.status.frame = NSRect(x: width - statusWidth, y: top + (block - statusHeight) / 2,
+                                       width: statusWidth, height: statusHeight)
         }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Washi.rule.setFill()
+        for y in rules { NSRect(x: 0, y: y, width: bounds.width, height: 1).fill() }
     }
 }
 
-/// 提案の「聞き違い → 正しい語」。2つの語を目立たせ、「→」は細字の薄墨にする。
+/// 提案の変更前と変更後を、diffのように「−」「+」の2行で出す。語は省かずに折り返す。
+/// 未確定の間だけ、変更前を朱の、変更後を青緑のごく薄い背景にする。色の付いた行だけがまだ決めていない提案になる。
 /// 返事の行へ移れるときだけ、マウスを載せると陰と下線を出し、カーソルを手の形にする
 final class AIReplacementPair: HoverButton {
-    /// 陰を文字の外へ広げる幅
-    static let inset: CGFloat = 6
+    override var isFlipped: Bool { true }
     private(set) var text = ""
     private var misheard = "", correct = ""
-    var scale: CGFloat = 1 { didSet { if oldValue != scale { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    var scale: CGFloat = 1 { didSet { if oldValue != scale { needsDisplay = true } } }
+    /// 決めた後は背景の色を外し、変更後の語も細字にする
+    var decided = false { didSet { if oldValue != decided { needsDisplay = true } } }
     private let onClick: () -> Void
     /// 返事の行へ移れるか。移れない返事の下では、読むための文字として扱う
     var jumpsToReply = true {
@@ -206,34 +231,78 @@ final class AIReplacementPair: HoverButton {
         guard misheard != self.misheard || correct != self.correct else { return }
         self.misheard = misheard; self.correct = correct
         text = "\(misheard) → \(correct)"
-        invalidateIntrinsicContentSize(); needsDisplay = true
+        needsDisplay = true
     }
-    /// 押せない間も文字は薄くしない。読むための行なので
-    func attributed(underline: Bool) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
-        var word: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13 * scale, weight: .semibold),
-                                                   .foregroundColor: Washi.ink, .paragraphStyle: paragraph]
-        if underline { word[.underlineStyle] = NSUnderlineStyle.single.rawValue; word[.underlineColor] = Washi.muted }
-        let arrow: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13 * scale),
-                                                    .foregroundColor: Washi.muted, .paragraphStyle: paragraph]
-        let result = NSMutableAttributedString(string: misheard, attributes: word)
-        result.append(NSAttributedString(string: " → ", attributes: arrow))
-        result.append(NSAttributedString(string: correct, attributes: word))
-        return result
+
+    /// 「−」「+」の欄の幅
+    private var markWidth: CGFloat { 16 * scale }
+    private var wordLeft: CGFloat { markWidth + 2 * scale }
+    private var wordRight: CGFloat { 6 * scale }
+    private var lineHeight: CGFloat { 20 * scale }
+    /// 2行の間
+    private static let gap: CGFloat = 1
+
+    /// 押せない間も文字は薄くしない。読むための行なので。
+    /// `bold` は正しい語を太字にするか。省くと、未確定の間だけ太字にする
+    func word(_ string: String, after: Bool, underline: Bool = false, bold: Bool? = nil) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        // 語の境目で折り返し、1語が欄に収まらないときは語の途中でも折り返す
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.minimumLineHeight = lineHeight; paragraph.maximumLineHeight = lineHeight
+        let bold = after && (bold ?? !decided)
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13 * scale, weight: bold ? .semibold : .regular),
+            .foregroundColor: after ? Washi.ink : Washi.muted, .paragraphStyle: paragraph]
+        if underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue; attributes[.underlineColor] = Washi.muted }
+        return NSAttributedString(string: string, attributes: attributes)
     }
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: ceil(attributed(underline: false).size().width) + Self.inset * scale * 2, height: 22 * scale)
+    private func wordHeight(_ string: String, after: Bool, width: CGFloat) -> CGFloat {
+        let size = NSSize(width: max(1, width - wordLeft - wordRight), height: .greatestFiniteMagnitude)
+        // 正しい語は太字と細字の高い方で測る。決める前後で行の高さを変えず、どちらの太さでも末尾を欠かさないため。
+        // 太字の方が多く折り返すとは限らない
+        let weights: [Bool] = after ? [true, false] : [false]
+        let measured = weights.map {
+            ceil(word(string, after: after, bold: $0).boundingRect(with: size, options: [.usesLineFragmentOrigin]).height)
+        }.max() ?? 0
+        return max(lineHeight, measured)
     }
+    private func heights(for width: CGFloat) -> (before: CGFloat, after: CGFloat) {
+        (wordHeight(misheard, after: false, width: width), wordHeight(correct, after: true, width: width))
+    }
+    func height(for width: CGFloat) -> CGFloat {
+        let heights = heights(for: width)
+        return heights.before + Self.gap + heights.after
+    }
+    /// 検証用。変更前と変更後が、その幅で何行に折り返されるか
+    func lineCounts(for width: CGFloat) -> (before: Int, after: Int) {
+        let heights = heights(for: width)
+        return (Int((heights.before / lineHeight).rounded()), Int((heights.after / lineHeight).rounded()))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
+        let heights = heights(for: bounds.width)
+        let before = NSRect(x: 0, y: 0, width: bounds.width, height: heights.before)
+        let after = NSRect(x: 0, y: heights.before + Self.gap, width: bounds.width, height: heights.after)
         if isHovered {
             Washi.shade.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 4 * scale, yRadius: 4 * scale).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3).fill()
         }
-        let string = attributed(underline: isHovered)
-        let height = ceil(string.size().height)
-        let rect = NSRect(x: Self.inset * scale, y: (bounds.height - height) / 2,
-                          width: max(0, bounds.width - Self.inset * scale * 2), height: height)
-        string.draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        if !decided {
+            Washi.replacementBefore.setFill(); NSBezierPath(roundedRect: before, xRadius: 3, yRadius: 3).fill()
+            Washi.replacementAfter.setFill(); NSBezierPath(roundedRect: after, xRadius: 3, yRadius: 3).fill()
+        }
+        draw("−", misheard, after: false, in: before, mark: decided ? Washi.muted : Washi.red)
+        draw("+", correct, after: true, in: after, mark: decided ? Washi.muted : Washi.replacementAfterMark)
+    }
+    private func draw(_ sign: String, _ string: String, after: Bool, in rect: NSRect, mark: NSColor) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 12 * scale, weight: .regular),
+                                                         .foregroundColor: mark]
+        let size = (sign as NSString).size(withAttributes: attributes)
+        (sign as NSString).draw(at: NSPoint(x: (markWidth - size.width) / 2, y: rect.minY + (lineHeight - size.height) / 2),
+                                withAttributes: attributes)
+        word(string, after: after, underline: isHovered)
+            .draw(with: NSRect(x: wordLeft, y: rect.minY, width: max(1, rect.width - wordLeft - wordRight), height: rect.height),
+                  options: [.usesLineFragmentOrigin])
     }
 }
 
@@ -347,17 +416,31 @@ final class AIReplacementPopover: NSObject {
     private let popover = NSPopover()
     private let scroll = FittingScrollView()
 
-    /// 開いている間にスクロールバーの形式が変わっても、一覧の幅を見える幅へ合わせ直す。「却下」を右端で切らないため
+    /// 開いている間にスクロールバーの形式が変わっても、一覧の幅と高さを合わせ直す。「却下」を右端で切らず、
+    /// 狭まって増えた折り返しの分も末尾までスクロールできるようにするため
     private final class FittingScrollView: NSScrollView {
+        var heightFor: ((CGFloat) -> CGFloat)?
+        /// 一覧の大きさを合わせ直したとき。ポップオーバーの高さも合わせる
+        var onDocumentResize: (() -> Void)?
+        /// 一覧の幅。常に出すスクロールバーの設定では、スクロールバーが隠れている間もその幅を空ける。
+        /// 提案が減ってスクロールバーが消えても、残りの行のカプセルが横へ動かないため
+        var documentWidth: CGFloat {
+            bounds.width - (scrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
+        }
         override func tile() {
             super.tile()
-            guard let document = documentView, document.frame.width != contentSize.width else { return }
-            document.setFrameSize(NSSize(width: contentSize.width, height: document.frame.height))
+            guard let document = documentView else { return }
+            let width = documentWidth
+            let size = NSSize(width: width, height: heightFor?(width) ?? document.frame.height)
+            guard document.frame.size != size else { return }
+            document.setFrameSize(size)
+            onDocumentResize?()
         }
     }
     var isShown: Bool { popover.isShown }
-    /// 「ハッシュアップ → ハッシュマップ」くらいの語の組を、決定のカプセルと並べて省かずに出せる幅
-    static let width: CGFloat = 440
+    /// 幅は固定する。長い語は2行の中で折り返すので、広げなくても読める。決めた行が消えても幅が変わらず、
+    /// 残りの行のカプセルが横へ動かない
+    static let width: CGFloat = 480
     static let maxListHeight: CGFloat = 360
     private static let inset: CGFloat = 14
 
@@ -372,6 +455,8 @@ final class AIReplacementPopover: NSObject {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = list
+        scroll.heightFor = { [weak list] in list?.height(for: $0) ?? 0 }
+        scroll.onDocumentResize = { [weak self] in self?.fitHeight() }
         content.addSubview(scroll)
         let controller = NSViewController()
         controller.view = content
@@ -389,22 +474,27 @@ final class AIReplacementPopover: NSObject {
         if let shown, shown.suggestions == suggestions, shown.editable == editable { return }
         shown = (suggestions, editable)
         list.update(suggestions, editable: editable)
-        // 語の組のホバーの陰は文字の左へはみ出すので、その分だけ一覧を左へ広げ、文字の左端を余白14ptにそろえる
-        let outset = AIReplacementPair.inset
-        let width = Self.width - Self.inset * 2 + outset
-        let height = list.height(for: width)
-        let visible = min(height, Self.maxListHeight)
-        scroll.frame = NSRect(x: Self.inset - outset, y: Self.inset, width: width, height: visible)
-        list.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let width = Self.width - Self.inset * 2
+        // 常に出すスクロールバーの設定では、その幅だけ一覧を狭めてから高さを測る。折り返しが変わるため
+        scroll.frame = NSRect(x: Self.inset, y: Self.inset, width: width, height: Self.maxListHeight)
+        let listWidth = scroll.documentWidth
+        list.frame = NSRect(x: 0, y: 0, width: listWidth, height: list.height(for: listWidth))
+        fitHeight()
         scroll.tile()
-        // 常に出すスクロールバーの設定では、その幅だけ一覧を狭め、「却下」を右端で切らない
-        list.setFrameSize(NSSize(width: scroll.contentSize.width, height: height))
         list.layoutSubtreeIfNeeded()
-        let size = NSSize(width: Self.width, height: visible + Self.inset * 2)
-        popover.contentSize = size
-        popover.contentViewController?.view.setFrameSize(size)
         // 先頭の見出しから見せる。届いた順なので、新しい提案は下へ足される
         if !popover.isShown { list.scroll(.zero) }
+    }
+
+    /// 見える高さを一覧の高さに合わせる。360ptを超える分はスクロールにする。
+    /// 開いている間にスクロールバーの形式が変わり、折り返しで一覧の高さが変わったときも合わせ直す
+    private func fitHeight() {
+        let visible = min(list.frame.height, Self.maxListHeight)
+        let size = NSSize(width: Self.width, height: visible + Self.inset * 2)
+        guard scroll.frame.height != visible || popover.contentSize != size else { return }
+        scroll.frame = NSRect(x: Self.inset, y: Self.inset, width: Self.width - Self.inset * 2, height: visible)
+        popover.contentSize = size
+        popover.contentViewController?.view.setFrameSize(size)
     }
 
     func present(relativeTo rect: NSRect, of view: NSView) {

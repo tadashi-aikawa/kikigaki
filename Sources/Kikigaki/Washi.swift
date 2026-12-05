@@ -24,6 +24,11 @@ enum Washi {
     static let goldInk = color(0x8A5A12)
     // ホバー・押下の地が重なっても文字のコントラストを保つ。
     static let activeGoldInk = color(0x6E480E)
+    // 辞書の提案の差分の2行。変更前は朱、変更後は青緑のごく薄い背景にする。
+    // 青緑は話者の1枡目と同じ系統だが、薄く敷くだけなので話者の色とは読み違えない。
+    static let replacementBefore = red.withAlphaComponent(0.07)
+    static let replacementAfterMark = color(0x3E706C)
+    static let replacementAfter = replacementAfterMark.withAlphaComponent(0.10)
     static let searchMatch = color(0xE09C3C).withAlphaComponent(0.25)
     static let searchCurrent = color(0xE09C3C).withAlphaComponent(0.6)
     struct SpeakerColor { let background: NSColor; let foreground: NSColor }

@@ -28,15 +28,17 @@ private final class StartSheetDestinationCell: NSPopUpButtonCell {
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in controlView: NSView) -> NSRect {
         guard !chips.isEmpty else { return super.drawTitle(title, withFrame: frame, in: controlView) }
         // AppKitから渡るframeは短い題では文字の自然幅しかない。
-        // ボタン全体の右端から矢印の24ptを除き、バッジの置き場を確保する。バッジどうしは6pt空ける。
+        // ボタン全体の右端から矢印の24ptを除き、アイコンの置き場を確保する。
+        // 閉じたボタンは選び終えた宛先を確かめる所なので、宛先名に幅を残すよう文字を出さずアイコンだけにする
         var right = controlView.bounds.maxX - 24
         var frames: [(String, NSRect)] = []
         for text in chips.reversed() {
-            let size = SpeakerEstimationChip.size(text)
+            let size = SpeakerEstimationChip.iconSize(text)
             let chip = NSRect(x: right - size.width, y: frame.midY - size.height / 2, width: size.width, height: size.height)
             frames.insert((text, chip), at: 0)
-            right = chip.minX - 6
+            right = chip.minX - SpeakerEstimationChip.iconGap
         }
+        right -= 6 - SpeakerEstimationChip.iconGap
         let textFrame = NSRect(x: frame.minX, y: frame.minY,
                                width: max(0, right - frame.minX), height: frame.height)
         let text = NSMutableAttributedString(attributedString: title)
@@ -45,12 +47,15 @@ private final class StartSheetDestinationCell: NSPopUpButtonCell {
         text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
         // 標準セルは短い題を矩形の中央へ置くので、広げた文字枠では左揃えで直接描く。
         text.draw(with: textFrame, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        for (text, chip) in frames { SpeakerEstimationChip.draw(in: chip, text: text) }
+        for (text, chip) in frames { SpeakerEstimationChip.drawIcon(in: chip, text: text, color: Washi.ai.background) }
         return frames.reduce(textFrame) { $0.union($1.1) }
     }
 }
 
 /// シートの操作部なので倍率を掛けない。ベクターの添付で一覧も同じ札を使う。
+///
+/// 開いた一覧では、アイコンを頭に付けた文字のバッジにする。選ぶ所で意味を伝え、アイコンとの対応を覚えてもらう。
+/// 閉じたボタンとフッターでは、宛先名に幅を残すようアイコンだけにする。仕様は docs/start-sheet.md
 enum SpeakerEstimationChip {
     static let text = "話者を推定"
     /// `suggestReplacements = true` の宛先に添えるバッジ。「話者を推定」の後に並べる
@@ -64,21 +69,56 @@ enum SpeakerEstimationChip {
         (identifySpeakers ? " 話者名を推定" : "") + (suggestReplacements ? " 置換辞書を提案" : "")
     }
     static let font = NSFont.systemFont(ofSize: 10, weight: .semibold)
-    static var size: NSSize { size(text) }
-    static func size(_ text: String) -> NSSize {
-        NSSize(width: ceil((text as NSString).size(withAttributes: [.font: font]).width) + 12, height: 18)
+    /// 「話者を推定」は声を出している人。「辞書を提案」はフッターの「要判断」と同じ本にし、提案とその入口のつながりを見せる
+    static func symbol(_ text: String) -> String { text == replacementText ? "character.book.closed" : "person.wave.2" }
+    /// 閉じたボタンとフッターのアイコンの大きさと間
+    static let iconPointSize: CGFloat = 12
+    static let iconGap: CGFloat = 4
+    /// 一覧のバッジの頭に付けるアイコンの大きさと、文字との間
+    private static let chipIconPointSize: CGFloat = 10
+    private static let chipIconGap: CGFloat = 3
+
+    static func icon(_ text: String, pointSize: CGFloat, color: NSColor) -> NSImage? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        return NSImage(systemSymbolName: symbol(text), accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+    }
+    private static func iconSize(_ text: String, pointSize: CGFloat) -> NSSize {
+        let size = icon(text, pointSize: pointSize, color: .black)?.size ?? NSSize(width: pointSize, height: pointSize)
+        return NSSize(width: ceil(size.width), height: ceil(size.height))
+    }
+    /// 閉じたボタンとフッターに出すアイコンの大きさ
+    static func iconSize(_ text: String) -> NSSize { iconSize(text, pointSize: iconPointSize) }
+    /// 閉じたボタンとフッターのアイコン。枠を付けず、色だけで出す
+    static func drawIcon(in rect: NSRect, text: String, color: NSColor) {
+        guard let image = icon(text, pointSize: iconPointSize, color: color) else { return }
+        let size = image.size
+        image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
     }
 
-    /// `color` は地の色に合わせて文字と輪郭を差し替えるとき。フッターの朱の塗りでは白にする。
-    static func draw(in rect: NSRect, highlighted: Bool = false, color override: NSColor? = nil, text: String = text) {
-        let color = override ?? (highlighted ? NSColor.selectedMenuItemTextColor : Washi.ai.background)
+    static var size: NSSize { size(text) }
+    /// 一覧のバッジの大きさ。アイコンと文字に、左右6ptずつの余白を足す
+    static func size(_ text: String) -> NSSize {
+        let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        return NSSize(width: iconSize(text, pointSize: chipIconPointSize).width + chipIconGap + textWidth + 12, height: 18)
+    }
+
+    /// 一覧のバッジ。輪郭の中に、アイコンと文字を並べる
+    static func draw(in rect: NSRect, highlighted: Bool = false, text: String = text) {
+        let color = highlighted ? NSColor.selectedMenuItemTextColor : Washi.ai.background
         let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
         color.setStroke()
         outline.lineWidth = 1
         outline.stroke()
+        var x = rect.minX + 6
+        if let image = icon(text, pointSize: chipIconPointSize, color: color) {
+            let size = image.size
+            image.draw(in: NSRect(x: x, y: rect.midY - size.height / 2, width: size.width, height: size.height))
+            x += ceil(size.width) + chipIconGap
+        }
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let textSize = (text as NSString).size(withAttributes: attributes)
-        (text as NSString).draw(in: NSRect(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2,
+        (text as NSString).draw(in: NSRect(x: x, y: rect.midY - textSize.height / 2,
                                          width: textSize.width, height: textSize.height), withAttributes: attributes)
     }
 
