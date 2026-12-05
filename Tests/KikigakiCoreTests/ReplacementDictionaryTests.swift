@@ -56,6 +56,36 @@ import Testing
         #expect(Array(ReplacementDictionary.empty.apply(to: utterance).text.utf16) == Array("か\u{3099}です".utf16))
     }
 
+    @Test func 使い回しは変わった行だけを照合し結果は毎回当てたときと同じ() throws {
+        let value = try dictionary(["KIKIGAKI": ["聞き書き"], "ハッシュマップ": ["ハッシュアップ"]])
+        let cache = ReplacementCache()
+        var rows = [Utterance(speaker: 0, start: 0, end: 1, text: "聞き書きの話"),
+                    try Utterance(typedText: "聞き書きは手入力", at: 1, postedAt: Date(timeIntervalSince1970: 0)),
+                    Utterance(speaker: 1, start: 2, end: 3, text: "ハッシュ")]
+        var result = cache.apply(to: rows, tentative: "ハッシュアップで", dictionary: value)
+        #expect(result.utterances == value.apply(to: rows))
+        #expect(result.tentative?.text == "ハッシュマップで")
+        #expect(cache.lastMatchedCount == 3)
+
+        // 末尾の行が伸びただけなら、照合し直すのはその行と暫定末尾だけ
+        rows[2].text = "ハッシュアップです"
+        result = cache.apply(to: rows, tentative: "次期", dictionary: value)
+        #expect(result.utterances == value.apply(to: rows))
+        #expect(cache.lastMatchedCount == 2)
+
+        // 辞書が変わったら覚えた結果を捨てる。表記だけを変えた辞書も別とみなす
+        let other = try dictionary(["キキガキ": ["聞き書き"]])
+        result = cache.apply(to: rows, tentative: nil, dictionary: other)
+        #expect(result.utterances == other.apply(to: rows))
+        #expect(cache.lastMatchedCount == 2)
+
+        // 正準等価でも表記の違う本文は取り違えない
+        let composed = cache.apply(to: [Utterance(speaker: 0, start: 0, end: 1, text: "が")], tentative: nil, dictionary: value)
+        let decomposed = cache.apply(to: [Utterance(speaker: 0, start: 0, end: 1, text: "か\u{3099}")], tentative: nil, dictionary: value)
+        #expect(Array(composed.utterances[0].text.utf16) == Array("が".utf16))
+        #expect(Array(decomposed.utterances[0].text.utf16) == Array("か\u{3099}".utf16))
+    }
+
     @Test func 置き換えた箇所はarchiveに残りMarkdownには出ない() throws {
         let value = try dictionary(["KIKIGAKI": ["聞き書き"]])
         let utterance = value.apply(to: Utterance(speaker: 0, start: 0, end: 1, text: "聞き書きです"))

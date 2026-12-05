@@ -143,6 +143,9 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         window.appearance = NSAppearance(named: .aqua)
         window.backgroundColor = Washi.shade
         window.isReleasedWhenClosed = false
+        // 会議中は会議アプリが前面で、このウィンドウは横で見るだけのことが多い。
+        // 時刻の経過などのツールチップを、その間も出す。置換した箇所の元の文字は自前の吹き出しで出す(TranscriptBodyText)
+        window.allowsToolTipsWhenApplicationIsInactive = true
         window.minSize = NSSize(width: 420, height: 460)
         window.center()
         window.setFrameAutosaveName("KikigakiTranscript")

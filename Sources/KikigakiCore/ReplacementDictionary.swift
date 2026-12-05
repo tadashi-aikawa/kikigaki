@@ -130,6 +130,58 @@ public struct ReplacementDictionary: Equatable, Sendable {
     }
 }
 
+/// 録音中の当て直しで、置換前の本文が前回と同じ行は前回の結果を使い回す。
+///
+/// 書き起こしは更新のたびに会議の最初の行から組み直す。全行を辞書と照合すると、会議が長いほど1回の更新が重くなる。
+/// 1回の更新で変わるのは末尾の数行なので、変わった行だけを照合する。辞書が変わったら覚えた結果を捨てる。
+/// 覚えるのは直前の更新に出た本文だけ。消えた行の結果は次の更新で捨てる
+public final class ReplacementCache {
+    /// 本文をUTF-8のバイト列で見分ける。Stringの等価は正準等価なので、表記の違う本文を取り違える
+    private struct Key: Hashable {
+        let text: String
+        static func == (lhs: Key, rhs: Key) -> Bool { lhs.text.utf8.elementsEqual(rhs.text.utf8) }
+        func hash(into hasher: inout Hasher) {
+            var text = text
+            text.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+        }
+    }
+    public typealias Result = (text: String, replacements: [Utterance.Replacement])
+    private var dictionary = ReplacementDictionary.empty
+    private var results: [Key: Result] = [:]
+    /// 直前の呼び出しで辞書と照合した本文の数。検証用
+    public private(set) var lastMatchedCount = 0
+
+    public init() {}
+
+    /// 声の行と暫定末尾へ辞書を当てる。結果は `ReplacementDictionary.apply` と同じ
+    public func apply(to utterances: [Utterance], tentative: String?, dictionary: ReplacementDictionary) -> (utterances: [Utterance], tentative: Result?) {
+        if self.dictionary != dictionary {
+            self.dictionary = dictionary
+            results = [:]
+        }
+        var next: [Key: Result] = [:]
+        var matched = 0
+        func replaced(_ text: String) -> Result {
+            let key = Key(text: text)
+            if let result = next[key] ?? results[key] { next[key] = result; return result }
+            matched += 1
+            let result = dictionary.apply(text)
+            next[key] = result
+            return result
+        }
+        let rows = dictionary.isEmpty && !utterances.contains(where: { !$0.replacements.isEmpty }) ? utterances : utterances.map { row in
+            guard row.kind == .voice else { return row }
+            var value = row
+            (value.text, value.replacements) = replaced(row.originalText)
+            return value
+        }
+        let tail = tentative.map(replaced)
+        results = next
+        lastMatchedCount = matched
+        return (rows, tail)
+    }
+}
+
 /// 辞書ファイル `dictionary.toml` の読み書き。設定ファイルと同じ場所に置き、アプリの「辞書に登録」が書き足す。
 /// 設定ファイルへは書き戻さない決まりがあるため、アプリが書く辞書は別のファイルに分ける。
 public enum ReplacementDictionaryFile {

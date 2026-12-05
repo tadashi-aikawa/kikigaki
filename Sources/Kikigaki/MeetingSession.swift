@@ -65,6 +65,7 @@ final class MeetingSession {
     private var config: ResolvedConfig
     /// 置換辞書。会議に固定せず、再読込と「辞書に登録」ですぐ差し替える。仕様は docs/replacement-dictionary.md
     private(set) var dictionary = ReplacementDictionary.empty
+    private let replacementCache = ReplacementCache()
     private let models: () async throws -> DiarizationModels.Loaded
     private let log: (String) -> Void
     static let diarizationDefaultsKey = "KikigakiDiarizationEnabled"
@@ -2050,12 +2051,13 @@ final class MeetingSession {
         let live = LiveTranscript(tokens: liveSource.tokens, speakers: speakerMapping.apply(liveSource.speakers),
                                   finalCount: liveSource.finalCount, frozenCount: liveSource.frozenCount,
                                   diarizationEnabled: snapshot.names.diarizationEnabled)
-        // 確定前の薄い行と暫定末尾にも当て、確定した瞬間に文字が変わるちらつきを防ぐ
-        let merged = TranscriptEntries.merge(voice: dictionary.apply(to: live.utterances), typed: typedEntries, timeline: pause.timeline,
+        // 確定前の薄い行と暫定末尾にも当て、確定した瞬間に文字が変わるちらつきを防ぐ。
+        // 更新ごとに全行を組み直すので、本文が前回と同じ行は前回の置換結果を使い回す
+        let (voice, tentative) = replacementCache.apply(to: live.utterances, tentative: live.tentativeText, dictionary: dictionary)
+        let merged = TranscriptEntries.merge(voice: voice, typed: typedEntries, timeline: pause.timeline,
                                              pendingVoiceRows: live.pendingSpeakerRows,
                                              unconfirmedVoiceRows: live.unconfirmedRows(accurateFinalCount: liveSource.accurateFinalCount))
         snapshot.utterances = merged.utterances
-        let tentative = live.tentativeText.map { dictionary.apply($0) }
         snapshot.tentativeText = tentative?.text
         snapshot.tentativeReplacements = tentative?.replacements ?? []
         snapshot.pendingSpeakerRows = merged.pendingSpeakerRows

@@ -459,11 +459,12 @@ final class TranscriptRow: NSView, DocumentRow {
             .paragraphStyle: paragraph
         ])
         // 置換辞書で置き換えた箇所は点線の下線で示し、マウスを載せると元の文字を出す。誤置換に気づけるように
-        for replacement in replacements where NSMaxRange(NSRange(location: replacement.location, length: replacement.length)) <= attributed.length {
+        for (index, replacement) in replacements.enumerated()
+        where NSMaxRange(NSRange(location: replacement.location, length: replacement.length)) <= attributed.length {
             attributed.addAttributes([
                 .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue,
                 .underlineColor: Washi.muted,
-                .toolTip: "元の文字: \(replacement.original)",
+                TranscriptBodyText.hoverNoteKey: TranscriptBodyText.HoverNote(text: "元の文字: \(replacement.original)", index: index),
             ], range: NSRange(location: replacement.location, length: replacement.length))
         }
         if utterance?.kind == .typed, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
