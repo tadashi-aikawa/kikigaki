@@ -18,6 +18,8 @@ struct SessionSnapshot {
     var includedUtterances: [Utterance] { utterances.enumerated().filter { !excludedRows.contains($0.offset) }.map(\.element) }
     var canChangeAudioExclusion: Bool { state != .preparing && state != .finishing }
     var tentativeText: String?
+    /// 暫定末尾で置換辞書が置き換えた範囲。確定行と同じ点線と元の文字を出す
+    var tentativeReplacements: [Utterance.Replacement] = []
     var tentativeExcluded = false
     var pendingSpeakerRows: Set<Int> = []
     /// 録音中に薄く表示する未確定の声の行。停止結果では空にする。

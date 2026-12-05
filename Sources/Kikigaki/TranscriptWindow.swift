@@ -4,6 +4,10 @@ import KikigakiCore
 @MainActor
 final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegate, NSMenuItemValidation, NSWindowDelegate {
     var onRename: ((Int, String) -> Void)?
+    /// 「辞書に登録…」の確定。聞き違いと正しい語を渡し、書けなければ理由を投げる。仕様は docs/replacement-dictionary.md
+    var onRegisterReplacement: ((String, String) throws -> Void)?
+    /// 登録のシートで正しい語の候補に出す、辞書の正しい語
+    var dictionaryWords: [String] = []
     var onSubmitTyped: ((String, [TypedImageDraft]) -> Bool)?
     let typedEntry = TypedEntryField()
     var onStartStop: (() -> Void)?
@@ -618,6 +622,9 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
             row.updateExclusion(snapshot.excludedRows.contains(index))
             row.updateAvatar(speakers: snapshot.speakers, store: avatars, editable: snapshot.canShare)
             row.onRename = { [weak self] slot, view in self?.showRename(slot: slot, relativeTo: view) }
+            if row.onRegisterReplacement == nil {
+                row.onRegisterReplacement = { [weak self] in self?.showReplacementRegistration(variant: $0) }
+            }
             row.updatePlayback(available: snapshot.playbackAudioURL != nil && UtterancePlayback.isPlayable(utterance),
                                playing: player.playingID == AnyHashable(id))
             row.onPlay = { [weak self] in self?.togglePlayback(id: id, utterance: utterance) }
@@ -637,7 +644,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         let trailing = lane.items(lane.assignment.trailing)
         configureLane(tentativeRow.lane, row: tentativeRow)
         if let tentative = snapshot.tentativeText, filterSelection.isEmpty {
-            tentativeRow.updateTentative(tentative)
+            tentativeRow.updateTentative(tentative, replacements: snapshot.tentativeReplacements)
             tentativeRow.updateExclusion(snapshot.tentativeExcluded)
             // 後ろに発言がまだ無い画面は、いま話している発言の横に置く。確定すればその行へ移る。
             tentativeRow.updateLane(trailing, width: lane.width, animated: screenLaneAnimates)

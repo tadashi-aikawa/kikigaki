@@ -64,7 +64,7 @@ extension AppKitTests {
         #expect(row.layer?.opacity == 1)
         #expect(!row.update(live.utterances[0], names: SpeakerNames(), timeline: timeline))
         #expect(row.height(for: 600) == height)
-        let body = try #require(row.content.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "前の発言。" })
+        let body = try #require(row.content.subviews.compactMap { $0 as? TranscriptBodyText }.first { $0.string == "前の発言。" })
         #expect(body.accessibilityHelp()?.hasPrefix("未確定の発言") == true)
         // 画像レーンだけは画像を声の確定と関係なく見せるため、濃さを変える層の外に置く。
         #expect(!row.subviews.contains { $0 !== row.content && $0 !== row.lane })
@@ -101,8 +101,8 @@ extension AppKitTests {
         #expect(tentative.unconfirmed)
         let labels = tentative.content.subviews.compactMap { $0 as? NSTextField }
         #expect(labels.contains { !$0.isHidden && $0.stringValue == "聞き取り中…" })
-        let body = try #require(labels.first { $0.stringValue == "まだ聞き取っています" })
-        let color = body.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        let body = try #require(tentative.content.subviews.compactMap { $0 as? TranscriptBodyText }.first { $0.string == "まだ聞き取っています" })
+        let color = body.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
         #expect(color == Washi.ink)
         tentative.updateExclusion(true)
         #expect(tentative.content.layer?.opacity == TranscriptRow.excludedOpacity)

@@ -84,6 +84,7 @@ description: 会議の内容が残る場所、AIエージェントへ渡る内�
 | `~/Library/Application Support/KIKIGAKI/ai-roots.json` | AIエージェントの返事を待つ会議の保存先の一覧 |
 | `~/Library/Application Support/KIKIGAKI/ai-work/` | AIエージェントを起動するときの既定の作業ディレクトリ |
 | `~/Library/Caches/kikigaki/avatars/` | URLで指定したアバター画像のキャッシュ |
+| `~/.config/kikigaki/dictionary.toml` | 置換辞書。「辞書に登録…」で書き足す |
 | アプリの環境設定 | 開始シートの前回の選択、最近表示した議事録10件の場所、議事録ペインの幅 |
 | 議事録のファイル | 自分かAIエージェントが決めた場所 |
 

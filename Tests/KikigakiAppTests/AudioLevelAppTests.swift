@@ -19,7 +19,7 @@ extension AppKitTests {
         row.layoutSubtreeIfNeeded()
         let labels = row.content.subviews.compactMap { $0 as? NSTextField }
         let label = try #require(labels.first { $0.stringValue.contains("小音量候補") })
-        let body = try #require(labels.first { $0.stringValue == voice.text })
+        let body = try #require(row.content.subviews.compactMap { $0 as? TranscriptBodyText }.first { $0.string == voice.text })
         #expect(!label.isHidden && !body.isHidden && label.frame.minY >= body.frame.maxY)
         #expect(label.frame.maxY <= row.bounds.height)
         row.updateAudioLevel(nil)

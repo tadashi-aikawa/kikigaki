@@ -33,7 +33,8 @@ flowchart TD
     freeze --> live["LiveTranscript：通常行と暫定末尾を分離"]
     merge -->|オフ：onResultからpublishUndiarized| off["UndiarizedTranscript.utterances：話者なしの行生成"]
     off --> live
-    live --> entries["TranscriptEntries.merge：手入力と画面の記録を併合、未凍結行の添字を引継ぎ"]
+    live --> replace["ReplacementDictionary.apply：声の行と暫定末尾の聞き違いを置換"]
+    replace --> entries["TranscriptEntries.merge：手入力と画面の記録を併合、未凍結行の添字を引継ぎ"]
     entries --> ui["TranscriptRow / TranscriptDocument：表示"]
 
     stop["MeetingSession.stop：音源停止・入力を閉じる"] --> drain["consumer完了待ち・WAVをclose"]
@@ -46,7 +47,8 @@ flowchart TD
     finalMode -->|オフ| noDiarization["MeetingResult.withoutDiarization：話者判定なし"]
     realign --> screenDrain["ScreenRecorder.drain：受付済みの画面の公開を待つ"]
     noDiarization --> screenDrain
-    screenDrain --> finalEntries["TranscriptEntries.merge：最終判定の発話に手入力と画面の記録を併合"]
+    screenDrain --> finalReplace["ReplacementDictionary.apply：最終行の聞き違いを置換"]
+    finalReplace --> finalEntries["TranscriptEntries.merge：最終判定の発話に手入力と画面の記録を併合"]
     finalEntries --> archive["MeetingArchive.save：Markdown保存"]
     archive --> md["通常の .md を保存"]
     archive -->|SaveResult.utterancesで停止後の行を更新| ui
@@ -55,8 +57,8 @@ flowchart TD
     classDef recording fill:#e5f2ff,stroke:#337ab7,color:#153b60
     classDef stopping fill:#fff0dc,stroke:#b77924,color:#603b12
     class audio,accept,consume,wav,ui common
-    class fast,accurate,diarizer,merge,segments,align,freeze,live,off,entries recording
-    class stop,drain,asrEnd,speakerEnd,finalMode,realign,noDiarization,finalEntries,archive,md stopping
+    class fast,accurate,diarizer,merge,segments,align,freeze,live,off,replace,entries recording
+    class stop,drain,asrEnd,speakerEnd,finalMode,realign,noDiarization,finalReplace,finalEntries,archive,md stopping
 ```
 
 話者エンジンの出力は `TranscriptMerge` へ入らず、合成された文字と `Aligner` で合流する。速報の準備に失敗した会議では `CombinedStore.snapshot` が高精度の確定・暫定をそのまま返し、`TranscriptMerge.combine` を通らない。
@@ -141,6 +143,7 @@ stateDiagram-v2
 | 表示用の行と暫定末尾 | `LiveTranscript.init`、`Aligner.utterances` / `utteranceTokenRanges` | [LiveTranscript.swift](../Sources/KikigakiCore/LiveTranscript.swift)、[Aligner.swift](../Sources/KikigakiCore/Aligner.swift)。`finalCount` まで通常行、その先を `tentativeText` へ。未凍結を含む行を `pendingSpeakerRows` へ |
 | 話者判別オフの経路 | `MeetingSession.publishUndiarized` / `flushUndiarized`、`UndiarizedTranscript.utterances` | [MeetingSession.swift](../Sources/Kikigaki/MeetingSession.swift)、[UndiarizedTranscript.swift](../Sources/KikigakiCore/UndiarizedTranscript.swift)。結果通知で更新し、話者ラベルはnil、未凍結行集合は空 |
 | 話者統合の反映 | `SpeakerMapping.apply`、`MeetingSession.refreshLive` | [SpeakerMapping.swift](../Sources/KikigakiCore/SpeakerMapping.swift)、[MeetingSession.swift](../Sources/Kikigaki/MeetingSession.swift)。録音中は推定・凍結後のラベルへ統合設定を適用 |
+| 聞き違いの置換 | `ReplacementDictionary.apply`、`MeetingSession.refreshLive` / `stop` / `update(dictionary:)`、`AICapture` | [ReplacementDictionary.swift](../Sources/KikigakiCore/ReplacementDictionary.swift)。声の行だけに当て、置き換えた範囲と元の文字を行に持たせる。仕様は [置換辞書](replacement-dictionary.md) |
 | 手入力と画面の記録の併合 | `TranscriptEntries.merge` | [TranscriptEntries.swift](../Sources/KikigakiCore/TranscriptEntries.swift)。声の判定・行生成後に声以外の行を混ぜ、未凍結行の添字を更新。画面の記録の公開と停止時の待ちは [画面の記録](screen-capture.md) の「保存と公開の順序」 |
 | 画面の更新 | `MeetingSession.publishLive` / `refreshLive`、`TranscriptWindow.updateRows`、`TranscriptRow.update` / `updateTentative`、`TranscriptDocument.setRows` / `reflow` | [MeetingSession.swift](../Sources/Kikigaki/MeetingSession.swift)、[TranscriptWindow.swift](../Sources/Kikigaki/TranscriptWindow.swift)、[TranscriptRow.swift](../Sources/Kikigaki/TranscriptRow.swift)、[TranscriptDocument.swift](../Sources/Kikigaki/TranscriptDocument.swift)。状態はSessionから渡し、Documentは行を配置 |
 | 停止・エンジン最終化 | `MeetingSession.stop`、`AppleTranscriber.finish` / `tokens`、`SpeakerDiarizer.finish` | [MeetingSession.swift](../Sources/Kikigaki/MeetingSession.swift)、[AppleTranscriber.swift](../Sources/Kikigaki/AppleTranscriber.swift)、[SpeakerDiarizer.swift](../Sources/Kikigaki/SpeakerDiarizer.swift)。消費完了後に高精度、話者の順で最終化 |

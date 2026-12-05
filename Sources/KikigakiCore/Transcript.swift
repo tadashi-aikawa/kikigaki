@@ -81,6 +81,48 @@ public struct Utterance: Codable, Equatable, Sendable {
     public var start: Double
     public var end: Double
     public var text: String
+    /// 置換辞書で置き換えた箇所。声の行だけが持ち、書き起こしウィンドウの印と元の文字に使う。
+    /// 保存するMarkdownには出さない。旧archiveでは省略される。仕様は docs/replacement-dictionary.md
+    public var replacements: [Replacement] = []
+
+    /// 置換した範囲(置換後の `text` のUTF-16)と、置き換える前の文字
+    public struct Replacement: Codable, Equatable, Sendable {
+        public let location: Int
+        public let length: Int
+        public let original: String
+        public init(location: Int, length: Int, original: String) {
+            self.location = location; self.length = length; self.original = original
+        }
+    }
+
+    /// 置換辞書を当てる前の文字
+    public var originalText: String {
+        guard !replacements.isEmpty else { return text }
+        let value = NSMutableString(string: text)
+        for replacement in replacements.reversed() {
+            value.replaceCharacters(in: NSRange(location: replacement.location, length: replacement.length), with: replacement.original)
+        }
+        return value as String
+    }
+
+    private var validReplacements: Bool {
+        guard !replacements.isEmpty else { return true }
+        guard kind == .voice else { return false }
+        let units = text.utf16
+        var cursor = 0
+        for replacement in replacements {
+            // 加算より先に上限と比べる。壊れたarchiveの大きな値で溢れさせない
+            guard replacement.location >= cursor, replacement.length > 0, !replacement.original.isEmpty,
+                  replacement.location <= units.count, replacement.length <= units.count - replacement.location else { return false }
+            cursor = replacement.location + replacement.length
+            // 両端がUnicodeスカラーの境目にあること。サロゲートペアの途中を指す範囲は弾く
+            for offset in [replacement.location, cursor] {
+                let index = units.index(units.startIndex, offsetBy: offset)
+                guard index.samePosition(in: text.unicodeScalars) != nil else { return false }
+            }
+        }
+        return true
+    }
 
     public init(speaker: Int?, start: Double, end: Double, text: String) {
         kind = .voice
@@ -177,7 +219,7 @@ public struct Utterance: Codable, Equatable, Sendable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, postedAt, speaker, start, end, text, imagePaths }
+    private enum CodingKeys: String, CodingKey { case kind, postedAt, speaker, start, end, text, imagePaths, replacements }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -189,13 +231,14 @@ public struct Utterance: Codable, Equatable, Sendable {
         start = try values.decode(Double.self, forKey: .start)
         end = try values.decode(Double.self, forKey: .end)
         text = try values.decode(String.self, forKey: .text)
-        guard validOrigin else {
+        replacements = try values.decodeIfPresent([Replacement].self, forKey: .replacements) ?? []
+        guard validOrigin, validReplacements else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid utterance origin or postedAt"))
         }
     }
 
     public func encode(to encoder: Encoder) throws {
-        guard validOrigin else {
+        guard validOrigin, validReplacements else {
             throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "Invalid utterance origin or postedAt"))
         }
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -206,5 +249,6 @@ public struct Utterance: Codable, Equatable, Sendable {
         try values.encode(start, forKey: .start)
         try values.encode(end, forKey: .end)
         try values.encode(text, forKey: .text)
+        if !replacements.isEmpty { try values.encode(replacements, forKey: .replacements) }
     }
 }

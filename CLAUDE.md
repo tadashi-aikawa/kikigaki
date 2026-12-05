@@ -21,6 +21,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `InterimSave.swift`: 録音中の会議Markdownの途中保存。長さ以外が変わったときだけ書く。仕様は [設定リファレンス](docs/config.md) の「録音中の途中保存」
   - `SpeakerSuggestions.swift`: 話者名の候補。議事録の参加者 (既定のキーは `participants`) と直近の会議Markdownから毎回導き、専用の履歴は持たない
   - `NextMeetings.swift`: 次の会議の予約の値型。表示順・上限・寿命・消費の判定。仕様は [録音開始シート](docs/start-sheet.md)
+  - `ReplacementDictionary.swift`: 置換辞書。聞き違いを正しい語へ置き換える照合と、辞書ファイル `dictionary.toml` の読み書き。仕様は [置換辞書](docs/replacement-dictionary.md)
   - `SpeakerNames.swift` / `TranscriptRenderer.swift` / `MeetingMarkdown.swift` / `MeetingFiles.swift`: 話者名の枡・行の整形・Markdown 生成・ファイル命名
   - `Config.swift` / `AIConfig.swift`: 設定ファイルのパースと既定値。キーの一覧は [設定リファレンス](docs/config.md)
   - `ConfigTemplate.swift`: 「設定ファイルを開く」で書き出す雛形と、リンク切れの判定。仕様は [設定リファレンス](docs/config.md)
@@ -59,6 +60,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `ScreenTargetButton.swift`: フッターの画面の記録の操作の描画
   - `ScreenIndicatorOverlay.swift`: 撮っているディスプレイの上のバッジと知らせのパネル
   - `TranscriptWindow.swift` / `StatusItem.swift` / `AppDelegate.swift`
+  - `TranscriptBodyText.swift` / `ReplacementRegistrationSheet.swift`: 発言と手入力の行の本文、置換した箇所の印と「辞書に登録…」
   - `UpdateChecker.swift` / `UpdaterFeature.swift` / `ConfigEditor.swift`: 「アップデートを確認…」の通信とNSAlert、「設定ファイルを開く」
   - `ScreenLaneView.swift` / `TranscriptWindowScreenLane.swift`: 書き起こしウィンドウの画像レーンの描画と組み立て、開閉、Quick Look
   - `AI*.swift` / `Minutes*.swift`: AI参加のherdr接続・会議の記録・進行表示と、議事録ペイン
@@ -145,12 +147,12 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
 | `site/` のページ | 元になる単一情報源 |
 | --- | --- |
 | `getting-started.md` | `site/` が単一情報源。モデル取得は [Nemotron fast128 への話者判別の切替](docs/nemotron-integration.md)、更新は [アップデートの確認](docs/update-check.md) |
-| `recording.md` | [録音開始シート](docs/start-sheet.md)、[音声ファイルの書き起こし](docs/audio-file.md)、[発話の確定表示](docs/utterance-progress.md)、[話者判別の切替](docs/diarization-toggle.md)、[話者の手動統合](docs/speaker-mapping.md)、[小音量発話の除外](docs/audio-exclusion.md)、[手入力の設計](docs/typed-entry.md)、[書き起こしウィンドウ](docs/transcript-window.md)、[発言ごとの音声再生](docs/utterance-playback.md)、[画面の記録](docs/screen-capture.md) |
+| `recording.md` | [録音開始シート](docs/start-sheet.md)、[音声ファイルの書き起こし](docs/audio-file.md)、[発話の確定表示](docs/utterance-progress.md)、[話者判別の切替](docs/diarization-toggle.md)、[話者の手動統合](docs/speaker-mapping.md)、[小音量発話の除外](docs/audio-exclusion.md)、[手入力の設計](docs/typed-entry.md)、[書き起こしウィンドウ](docs/transcript-window.md)、[発言ごとの音声再生](docs/utterance-playback.md)、[画面の記録](docs/screen-capture.md)、[置換辞書](docs/replacement-dictionary.md) |
 | `online-meetings.md` | [システム音声の取り込み](docs/system-audio.md) |
 | `ai-participant.md` | [AI参加者の設計](docs/ai-participant.md)、[AI設定の複数プロファイル](docs/ai-profiles.md)、[AIへの定期自動送信](docs/ai-scheduled.md)、[AIを会話の参加者として並べる](docs/ai-timeline.md)、[AIへの受け渡し](docs/ai-handoff.md) |
 | `minutes-and-board.md` | [議事録ペイン](docs/minutes-pane.md)、[議事録の描画と検索](docs/minutes-rendering.md)、[SVGの図](docs/svg-canvas.md)、[議事録プレビューの設計](docs/minutes-preview.md)、[議論のボード](docs/board.md) |
 | `data.md` | `site/` が単一情報源。根拠は [議事録プレビューの設計](docs/minutes-preview.md) の書き込み許可、[AI参加者の設計](docs/ai-participant.md) の受け渡し、[AIへの受け渡し](docs/ai-handoff.md) の画像の参照、[設定リファレンス](docs/config.md) の保存物 |
-| `configuration.md` | [設定リファレンス](docs/config.md)、[AI設定の複数プロファイル](docs/ai-profiles.md) |
+| `configuration.md` | [設定リファレンス](docs/config.md)、[AI設定の複数プロファイル](docs/ai-profiles.md)、[置換辞書](docs/replacement-dictionary.md) |
 
 ## 文書の索引
 
@@ -169,6 +171,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
 | [話者判別の切替](docs/diarization-toggle.md) | 話者判別のオン・オフ、無効時の行分割 | 話者判別の有効・無効の経路を変える前 |
 | [システム音声の取り込み](docs/system-audio.md) | 開始シートの3択、出力判定、同時取り込みと混合、失敗時の扱い | 音源・混合・システム音声の許可を変える前 |
 | [画面の記録](docs/screen-capture.md) | 画面の行の形、保存とAIへの行、声以外の行の経路ごとの扱い、画像レーンの表示とレーンの幅とウィンドウの幅、撮影と保存と公開の順序、画面のスリープ、録音中の切り替え、撮っている画面の印、撮る契機の判定、無音の間の保留 | `Utterance.Kind` に触れる・声以外の行の扱いを変える・画面の撮影や画像レーン・フッターの画面の操作・撮っている画面の印を変える前 |
+| [置換辞書](docs/replacement-dictionary.md) | 辞書ファイル、照合、当てる先、差し替え、置換箇所の印と「辞書に登録…」 | 置換辞書・行の本文ビューを変える前 |
 | [話者の手動統合](docs/speaker-mapping.md) | 統合先の指定と解除、使用枠 | 統合・枠の数え方を変える前 |
 | [小音量発話の除外](docs/audio-exclusion.md) | 除外の判定、操作、保存・コピー・AI送信への適用 | 除外の判定や適用先を変える前 |
 | [小音量発話の計測](docs/audio-levels.md) | 音量トラックと診断表示、`.levels.json` | 音量の計測・保存を変える前 |

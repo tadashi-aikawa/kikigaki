@@ -16,6 +16,16 @@ import Testing
         #expect(ready.voiceUtteranceStart == 0)
         #expect(!ready.lines.joined().contains("後の発言"))
     }
+    @Test func 置換辞書を確定の行と暫定末尾と問いの声に当てる() throws {
+        let tokens = [TimedToken(text: "聞き書きの", phraseId: 0, start: 0, end: 1), TimedToken(text: "ハッシュアップ", phraseId: 1, start: 1, end: 2)]
+        let dictionary = try ReplacementDictionary(entries: [.init(word: "KIKIGAKI", variants: ["聞き書き"]),
+                                                             .init(word: "ハッシュマップ", variants: ["ハッシュアップ"])])
+        let capture = try AICapture(tokens: tokens, speakers: [0, 0], finalCount: 1, processedUntil: 2, cutoff: 2,
+                                    names: SpeakerNames(), timeline: .init(startedAt: Date(timeIntervalSince1970: 0)), dictionary: dictionary)
+        #expect(capture.lines.count == 1 && capture.lines[0].hasSuffix("KIKIGAKIの"))
+        #expect(capture.tail?.text == "ハッシュマップ")
+        #expect(capture.voice == "KIKIGAKIのハッシュマップ")
+    }
     @Test func 境界をまたぐ語は確定snapshotに入れない() throws {
         let capture = try AICapture(tokens: [.init(text: "確認する", phraseId: 0, start: 1, end: 3)], speakers: [0], finalCount: 1,
             processedUntil: 3, cutoff: 2, names: SpeakerNames(), timeline: .init(startedAt: Date()))

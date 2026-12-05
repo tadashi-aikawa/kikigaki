@@ -265,7 +265,7 @@ extension AppKitTests {
         controller.apply(state)
         let key = TranscriptWindowController.RowID(kind: .typed, start: 10, occurrence: 0)
         let row = try #require(controller.rows[key])
-        let body = try #require(descendants(row).compactMap { $0 as? TypedEntryBody }.first { $0.string == entry.text })
+        let body = try #require(descendants(row).compactMap { $0 as? TranscriptBodyText }.first { $0.string == entry.text })
         let avatar = try #require(descendants(row).compactMap { $0 as? AvatarView }.first)
         #expect(avatar.typed && avatar.slot == nil)
         #expect(descendants(row).compactMap { $0 as? SpeakerButton }.allSatisfy { $0.isHidden })

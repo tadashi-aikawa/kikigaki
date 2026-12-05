@@ -128,6 +128,16 @@ struct AutoSendPhraseTests {
         #expect(state.observe(row("新合図", start: 10, end: 11), now: 110, automaticActive: true, canFireNow: true)?.decision == .fire)
         #expect(state.observe(row("旧合図", start: 12, end: 13), now: 120, automaticActive: true, canFireNow: true) == nil)
     }
+    @Test func 置換辞書の当て直しで変わった過去の行は合図にしない() {
+        var state = AutoSendPhraseState(phrases: ResolvedConfig.defaultAutoSendPhrases)
+        #expect(state.observe(row("アバンテ"), now: 100, automaticActive: true, canFireNow: true) == nil)
+        state.acknowledge([row("アバンティ")])
+        #expect(state.observe(row("アバンティ"), now: 101, automaticActive: true, canFireNow: true) == nil)
+        // 同じ行が後で伸びても、当て直しで現れた合図では送らない
+        #expect(state.observe(row("アバンティ、次の議題です", end: 3), now: 102, automaticActive: true, canFireNow: true) == nil)
+        // 新しい行の合図は、置き換えた後の本文で判定する
+        #expect(state.observe(row("アバンティ", start: 5, end: 6), now: 103, automaticActive: true, canFireNow: true)?.decision == .fire)
+    }
     @Test func ログに本文を出さず正規化後の合図と時刻を残す() throws {
         var state = AutoSendPhraseState(phrases: ResolvedConfig.defaultAutoSendPhrases)
         let observed = state.observe(row("秘密の話です。アバンティ。"), now: 100, automaticActive: true, canFireNow: true)

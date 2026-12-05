@@ -30,6 +30,7 @@ final class StatusItem {
     var onReloadConfig: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
     var onOpenConfigFile: (() -> Void)?
+    var onOpenDictionaryFile: (() -> Void)?
 
     init() {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -76,6 +77,9 @@ final class StatusItem {
         let configItem = NSMenuItem(title: "設定ファイルを開く", action: #selector(openConfigFile), keyEquivalent: "")
         configItem.target = self
         menu.addItem(configItem)
+        let dictionaryItem = NSMenuItem(title: "辞書ファイルを開く", action: #selector(openDictionaryFile), keyEquivalent: "")
+        dictionaryItem.target = self
+        menu.addItem(dictionaryItem)
         let reloadItem = NSMenuItem(title: "設定を再読込", action: #selector(reloadConfig), keyEquivalent: "")
         reloadItem.target = self
         menu.addItem(reloadItem)
@@ -111,6 +115,7 @@ final class StatusItem {
     @objc private func reloadConfig() { onReloadConfig?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }
     @objc private func openConfigFile() { onOpenConfigFile?() }
+    @objc private func openDictionaryFile() { onOpenDictionaryFile?() }
 
     private static func icon(for state: RecordingState) -> NSImage? {
         // 待機中は採用ロゴ。動作中は録音・一時停止などの状態を優先する。

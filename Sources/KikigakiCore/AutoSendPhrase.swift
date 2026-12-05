@@ -54,6 +54,19 @@ public struct AutoSendPhraseState: Sendable {
         self.phrases = phrases.map(AutoSendPhrase.normalize).filter { !$0.isEmpty }
     }
 
+    /// 置換辞書の差し替えで変わった本文を、合図として扱わずに判定済みへ写す。
+    /// 辞書の当て直しは利用者の新しい発話ではないため、過去の行から送信を起こさない。
+    /// 当て直しで合図を含んだ行は判定済みにし、後で同じ行が伸びても送らない。1行で送るのは1回だけなのと同じ扱い
+    public mutating func acknowledge(_ rows: [Utterance]) {
+        for row in rows where row.kind == .voice && row.start.isFinite && row.end.isFinite {
+            let observation = Observation(end: row.end, text: row.text)
+            guard observed[row.start] != observation else { continue }
+            observed[row.start] = observation
+            let text = AutoSendPhrase.normalize(row.text)
+            if phrases.contains(where: { text.contains($0) }) { handledStarts.insert(row.start) }
+        }
+    }
+
     public mutating func observe(_ row: Utterance, now: TimeInterval,
                                  automaticActive: Bool, canFireNow: Bool) -> Event? {
         guard row.kind == .voice, row.start.isFinite, row.end.isFinite, now.isFinite else { return nil }

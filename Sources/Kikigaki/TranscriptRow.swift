@@ -156,8 +156,13 @@ final class TranscriptRow: NSView, DocumentRow {
     private var excluded = false
     private(set) var unconfirmed: Bool
     private var hasLevelNote: Bool { audioLevel != nil || excluded }
-    private let body = NSTextField(wrappingLabelWithString: "")
-    private let typedBody = TypedEntryBody()
+    /// 声と手入力で共通の本文。置換した箇所の印と元の文字、右クリックの「辞書に登録…」を持つ
+    private let body = TranscriptBodyText()
+    private var displayedReplacements: [Utterance.Replacement] = []
+    /// 声の行の右クリックの「辞書に登録…」。選んでいる文字を渡す
+    var onRegisterReplacement: ((String) -> Void)? {
+        didSet { refreshRegisterMenu() }
+    }
     private let imageStrip = TypedImageStrip()
     private var displayedImagePaths: [String] = []
     private var imagesHeight: CGFloat { displayedImagePaths.isEmpty ? 0 : imageStrip.contentHeight + 6 }
@@ -203,14 +208,11 @@ final class TranscriptRow: NSView, DocumentRow {
         nameLabel.attributedStringValue = TranscriptTypography.withFont(nameLabel.attributedStringValue, nameLabel.font!)
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 12 * scale, weight: .regular)
         levelLabel.font = .systemFont(ofSize: 11 * scale)
-        let scaledBody = TranscriptTypography.withFont(body.attributedStringValue, .systemFont(ofSize: 15 * scale))
-        body.font = .systemFont(ofSize: 15 * scale)
-        body.attributedStringValue = scaledBody
-        let selection = typedBody.selectedRanges
-        if let storage = typedBody.textStorage {
+        let selection = body.selectedRanges
+        if let storage = body.textStorage {
             storage.setAttributedString(TranscriptTypography.withFont(storage, .systemFont(ofSize: 15 * scale)))
         }
-        typedBody.selectedRanges = selection
+        body.selectedRanges = selection
         imageStrip.setTextScale(scale)
         lane.setTextScale(scale)
         refreshPlayButton()
@@ -236,18 +238,12 @@ final class TranscriptRow: NSView, DocumentRow {
         previousNameLabel.wantsLayer = true
         previousNameLabel.setAccessibilityElement(false)
         previousNameLabel.lineBreakMode = .byTruncatingTail
-        body.font = .systemFont(ofSize: 15)
-        body.isSelectable = true
-        body.allowsEditingTextAttributes = true
-        body.maximumNumberOfLines = 0
-        body.lineBreakMode = .byWordWrapping
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         nameLabel.lineBreakMode = .byTruncatingTail
         if tentative { nameLabel.font = .systemFont(ofSize: 12) }
         levelLabel.isHidden = true
         levelLabel.lineBreakMode = .byTruncatingTail
-        typedBody.isHidden = true
-        for view in [avatar, nameLabel, previousNameLabel, timeLabel, levelLabel, body, typedBody, imageStrip, attributionDot] { content.addSubview(view) }
+        for view in [avatar, nameLabel, previousNameLabel, timeLabel, levelLabel, body, imageStrip, attributionDot] { content.addSubview(view) }
         content.addSubview(speakerRevealCoin)
         speakerButton.isBordered = false
         speakerButton.title = ""
@@ -293,9 +289,14 @@ final class TranscriptRow: NSView, DocumentRow {
     }
     private func applyOpacity() {
         content.layer?.opacity = excluded ? Self.excludedOpacity : unconfirmed ? Self.unconfirmedOpacity : 1
-        // 薄さだけに頼らず、読み上げでも確定前後を区別できるようにする。
-        // 手入力は別の本文ビューで表示するので、声の本文にだけ付ける。
-        body.setAccessibilityHelp(unconfirmed ? "未確定の発言。確定するまで内容や話者が変わることがあります" : "確定した発言")
+        // 薄さだけに頼らず、読み上げでも確定前後を区別できるようにする。手入力は常に確定なので付けない
+        body.setAccessibilityHelp(utterance?.isEntry == true ? nil
+            : unconfirmed ? "未確定の発言。確定するまで内容や話者が変わることがあります" : "確定した発言")
+    }
+    private func refreshRegisterMenu() {
+        // 声の行だけ。暫定末尾は文字が刻々と変わるので出さない
+        let voice = !tentative && utterance?.kind == .voice
+        body.onRegisterReplacement = voice ? onRegisterReplacement : nil
     }
     @objc private func renamePressed() {
         if let slot = utterance?.speaker { onRename?(slot, speakerButton) }
@@ -399,14 +400,16 @@ final class TranscriptRow: NSView, DocumentRow {
             imageStrip.update(previews: value.imagePaths.map { TypedImageDraft.preview(at: $0) }, paths: value.imagePaths)
             measuredWidth = -1
         }
-        setBody(value.text)
+        setBody(value.text, replacements: value.replacements)
+        refreshRegisterMenu()
+        applyOpacity()
         return changed
     }
-    func updateTentative(_ text: String) {
+    func updateTentative(_ text: String, replacements: [Utterance.Replacement] = []) {
         // 同じビューを保ち、確定行のフェードや点灯は適用しない。
         nameLabel.stringValue = "聞き取り中…"
         timeLabel.stringValue = ""
-        setBody(text)
+        setBody(text, replacements: replacements)
     }
     func updateAudioLevel(_ value: AudioLevelAssessment?) {
         guard audioLevel != value else { return }
@@ -429,7 +432,7 @@ final class TranscriptRow: NSView, DocumentRow {
         needsLayout = true
     }
     func markSearch(nameRanges: [NSRange], textRanges: [NSRange], currentName: NSRange?, currentText: NSRange?) {
-        let style = SearchStyle(name: nameLabel.stringValue, text: utterance?.text ?? body.stringValue, nameRanges: nameRanges,
+        let style = SearchStyle(name: nameLabel.stringValue, text: utterance?.text ?? body.string, nameRanges: nameRanges,
                                 textRanges: textRanges, currentName: currentName, currentText: currentText)
         guard searchStyle != style else { return }
         searchStyle = style
@@ -441,22 +444,28 @@ final class TranscriptRow: NSView, DocumentRow {
             return value
         }
         nameLabel.attributedStringValue = highlighted(nameLabel.attributedStringValue, nameRanges, currentName)
-        if utterance?.isEntry == true {
-            let selection = typedBody.selectedRanges
-            typedBody.textStorage?.setAttributedString(highlighted(typedBody.attributedString(), textRanges, currentText))
-            typedBody.selectedRanges = selection
-        } else { body.attributedStringValue = highlighted(body.attributedStringValue, textRanges, currentText) }
+        let selection = body.selectedRanges
+        body.textStorage?.setAttributedString(highlighted(body.attributedString(), textRanges, currentText))
+        body.selectedRanges = selection
     }
-    private func setBody(_ text: String) {
+    private func setBody(_ text: String, replacements: [Utterance.Replacement] = []) {
         // 画面の行は画像レーンに出し、この行ビューでは描かない。ここへ来る声以外の行は手入力だけ。
-        let typed = utterance?.isEntry == true
-        guard (typed ? typedBody.string : body.stringValue) != text else { return }
+        guard body.string != text || displayedReplacements != replacements else { return }
+        displayedReplacements = replacements
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
         let attributed = NSMutableAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 15 * textScale), .foregroundColor: Washi.ink,
             .paragraphStyle: paragraph
         ])
+        // 置換辞書で置き換えた箇所は点線の下線で示し、マウスを載せると元の文字を出す。誤置換に気づけるように
+        for replacement in replacements where NSMaxRange(NSRange(location: replacement.location, length: replacement.length)) <= attributed.length {
+            attributed.addAttributes([
+                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue,
+                .underlineColor: Washi.muted,
+                .toolTip: "元の文字: \(replacement.original)",
+            ], range: NSRange(location: replacement.location, length: replacement.length))
+        }
         if utterance?.kind == .typed, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             for match in detector.matches(in: text, range: NSRange(location: 0, length: attributed.length)) {
                 guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { continue }
@@ -464,18 +473,14 @@ final class TranscriptRow: NSView, DocumentRow {
                                           .underlineStyle: NSUnderlineStyle.single.rawValue], range: match.range)
             }
         }
-        typedBody.isHidden = !typed; body.isHidden = typed
-        if typed {
-            if typedBody.string != text { typedBody.textStorage?.setAttributedString(attributed) }
-        } else { body.attributedStringValue = attributed }
+        body.textStorage?.setAttributedString(attributed)
+        body.setAccessibilityLabel(utterance?.isEntry == true ? "手入力の本文" : "発言の本文")
         measuredWidth = -1
     }
     func height(for width: CGFloat) -> CGFloat {
         if measuredWidth != width {
-            // NSTextFieldの内側余白まで含めて測る。文字列だけのboundingRectでは
-            // 折り返し境界の数pt差で最終行が切れるため、描画するセル自身に問い合わせる。
-            let size = body.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: bodyWidth(width), height: .greatestFiniteMagnitude)) ?? .zero
-            measuredTextHeight = max(20 * textScale, typedBody.isHidden ? ceil(size.height) : typedBody.height(for: bodyWidth(width))) + 31 * textScale + 5 + (hasLevelNote ? 20 * textScale : 0) + imagesHeight
+            // 描画するレイアウトマネージャ自身に測らせる。文字列だけのboundingRectでは折り返し境界の数pt差で最終行が切れる
+            measuredTextHeight = max(20 * textScale, body.height(for: bodyWidth(width))) + 31 * textScale + 5 + (hasLevelNote ? 20 * textScale : 0) + imagesHeight
             // 画像がレーンに収まらなければ行を伸ばす。最初と最後の2枚までに畳むので、伸びるのは短い発言だけ。
             measuredHeight = max(measuredTextHeight, lane.isEmpty || laneWidth == 0 ? 0 : 8 + lane.contentHeight + 8)
             measuredWidth = width
@@ -516,7 +521,6 @@ final class TranscriptRow: NSView, DocumentRow {
         syncPointer()
         let levelHeight: CGFloat = hasLevelNote ? 20 * textScale : 0
         body.frame = NSRect(x: bodyX, y: 31 * textScale, width: bodyWidth(bounds.width), height: max(20 * textScale, textHeight - 31 * textScale - 5 - levelHeight - imagesHeight))
-        typedBody.frame = body.frame
         imageStrip.frame = NSRect(x: bodyX, y: body.frame.maxY + 4, width: bodyWidth(bounds.width), height: imageStrip.contentHeight)
         levelLabel.frame = NSRect(x: bodyX, y: textHeight - 5 - 18 * textScale, width: bodyWidth(bounds.width), height: 18 * textScale)
     }

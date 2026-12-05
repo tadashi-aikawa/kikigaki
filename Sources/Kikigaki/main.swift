@@ -20,6 +20,7 @@ catch {
 if CommandLine.arguments.contains("--smoke") {
     do {
         let config = try AppDelegate.loadConfig()
+        _ = try ReplacementDictionaryFile.load(from: AppDelegate.dictionaryPath())
         if let name = replayDebug.automaticProfile {
             guard let profile = config.aiProfiles.first(where: { $0.name == name }) else { throw AIError.invalid("unknown automatic profile") }
             if let issue = profile.boardStartIssue(minutesPath: replayDebug.minutesPath) { throw AIError.invalid(issue) }

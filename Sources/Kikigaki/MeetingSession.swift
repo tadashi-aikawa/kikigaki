@@ -63,6 +63,8 @@ final class MeetingSession {
     var onChange: ((SessionSnapshot) -> Void)?
 
     private var config: ResolvedConfig
+    /// 置換辞書。会議に固定せず、再読込と「辞書に登録」ですぐ差し替える。仕様は docs/replacement-dictionary.md
+    private(set) var dictionary = ReplacementDictionary.empty
     private let models: () async throws -> DiarizationModels.Loaded
     private let log: (String) -> Void
     static let diarizationDefaultsKey = "KikigakiDiarizationEnabled"
@@ -390,6 +392,25 @@ final class MeetingSession {
         emit()
     }
 
+    /// 置換辞書の差し替え。録音中の会議は最初の行から、停止後にウィンドウへ出ている会議は保存し直して当て直す。
+    /// AIへ送り済みの文と、ほかの保存済みの会議は変わらない
+    func update(dictionary: ReplacementDictionary) {
+        guard self.dictionary != dictionary else { return }
+        self.dictionary = dictionary
+        if snapshot.state == .recording || snapshot.state == .paused {
+            refreshLive()
+            // 当て直しで変わった過去の行を、新しい声の合図として送らない
+            autoSendPhraseState.acknowledge(snapshot.utterances)
+        } else if var archive {
+            let replaced = dictionary.apply(to: archive.original.utterances)
+            guard replaced != archive.original.utterances else { return }
+            archive.original.utterances = replaced
+            self.archive = archive
+            save()
+        }
+        emit()
+    }
+
     // MARK: - 操作
 
     func setDiarizationEnabled(_ enabled: Bool) {
@@ -605,6 +626,9 @@ final class MeetingSession {
                 note = "文字起こしの最終化に失敗したため途中までの結果"
             }
         }
+#if DEBUG
+        if transcriber == nil, let finishedTokensForTesting { tokens = finishedTokensForTesting }
+#endif
         var segments: [SpeakerSegment] = []
         if let diarizer {
             do { try diarizer.finish() } catch { finalizationSucceeded = false; log("話者判別の終了に失敗: \(error)") }
@@ -616,6 +640,7 @@ final class MeetingSession {
         finalTokens = tokens
 
         diagnostics.liveLines(snapshot.utterances, names: snapshot.names).forEach(log)
+        // 置換辞書は最後のawaitの後で当てる。停止を待つ間に読み直した辞書も最終保存へ入れる
         let final = snapshot.names.diarizationEnabled
             ? MeetingResult.make(tokens: tokens, segments: segments, mapping: speakerMapping)
             : MeetingResult.withoutDiarization(tokens: tokens)
@@ -637,7 +662,8 @@ final class MeetingSession {
             screenRecorder = nil
         }
         snapshot.screenCaptureWarning = nil
-        let merged = TranscriptEntries.merge(voice: final.utterances, typed: typedEntries, timeline: snapshot.timeline).utterances
+        let merged = TranscriptEntries.merge(voice: dictionary.apply(to: final.utterances), typed: typedEntries,
+                                             timeline: snapshot.timeline).utterances
         var meeting = MeetingMarkdown.Meeting(startedAt: startedAt, duration: duration, utterances: merged,
                                               names: snapshot.names, pauses: snapshot.timeline.pauses,
                                               audioLevels: audioLevelMeter?.track(includingPartial: true))
@@ -658,6 +684,7 @@ final class MeetingSession {
         snapshot.state = .idle
         snapshot.utterances = merged
         snapshot.tentativeText = nil
+        snapshot.tentativeReplacements = []
         snapshot.pendingSpeakerRows = []
         snapshot.unconfirmedRows = []
         snapshot.elapsed = duration
@@ -1262,7 +1289,7 @@ final class MeetingSession {
         speakerMapping.overrides[source] = target
         refreshSpeakerMapping()
         if archive != nil {
-            let result = MeetingResult.make(tokens: finalTokens, segments: speakerSegments, mapping: speakerMapping)
+            let result = replacing(MeetingResult.make(tokens: finalTokens, segments: speakerSegments, mapping: speakerMapping))
             archive?.replaceResult(result)
             save()
         } else {
@@ -1627,14 +1654,15 @@ final class MeetingSession {
                             : Array<Int?>(repeating: nil, count: tokens.count)
                         return try AICapture(tokens: tokens, speakers: speakers, finalCount: count, processedUntil: self.consumedAudioTime,
                             cutoff: cutoff, names: names, timeline: timeline, typed: typed,
-                            audioExclusion: exclusion, audioLevels: self.audioLevelMeter?.track())
+                            audioExclusion: exclusion, audioLevels: self.audioLevelMeter?.track(), dictionary: self.dictionary)
                     } else {
                         let speakers = names.diarizationEnabled
                             ? self.speakerMapping.apply(Aligner.speakers(for: self.finalTokens, segments: self.speakerSegments))
                             : Array<Int?>(repeating: nil, count: self.finalTokens.count)
                         return try AICapture(tokens: self.finalTokens, speakers: speakers,
                             finalCount: self.finalTokens.count, processedUntil: self.snapshot.elapsed, cutoff: cutoff, names: names, timeline: timeline, typed: typed,
-                            audioExclusion: exclusion, audioLevels: self.archive?.original.audioLevels ?? self.audioLevelMeter?.track())
+                            audioExclusion: exclusion, audioLevels: self.archive?.original.audioLevels ?? self.audioLevelMeter?.track(),
+                            dictionary: self.dictionary)
                     }
                 }, progress: { seconds in self.aiProgresses[slot] = "聞き取りの確定待ち · あと\(seconds)秒"; self.emit() })
                 try Task.checkCancellation()
@@ -1820,6 +1848,8 @@ final class MeetingSession {
     }
     var pendingUndiarizedDrawForTesting: Task<Void, Never>? { pendingUndiarizedDraw }
     func saveInterimForTesting(now: Date = Date()) { saveInterim(now: now); emit() }
+    /// 文字起こしを起動しない検証で、停止時に最終化した結果として使うトークン
+    var finishedTokensForTesting: [TimedToken]?
     /// 音声エンジンを起動せず、音声ファイルの会議として停止から仕上げを検証するため。
     func setAudioFileForTesting(_ file: AudioFile) { snapshot.audioFile = file; emit() }
     func startInterimSavesForTesting(intervalSeconds: Int) { startInterimSaves(intervalSeconds: intervalSeconds) }
@@ -2012,15 +2042,22 @@ final class MeetingSession {
         })
     }
 
+    private func replacing(_ result: MeetingResult) -> MeetingResult {
+        MeetingResult(speakers: result.speakers, utterances: dictionary.apply(to: result.utterances))
+    }
+
     private func refreshLive() {
         let live = LiveTranscript(tokens: liveSource.tokens, speakers: speakerMapping.apply(liveSource.speakers),
                                   finalCount: liveSource.finalCount, frozenCount: liveSource.frozenCount,
                                   diarizationEnabled: snapshot.names.diarizationEnabled)
-        let merged = TranscriptEntries.merge(voice: live.utterances, typed: typedEntries, timeline: pause.timeline,
+        // 確定前の薄い行と暫定末尾にも当て、確定した瞬間に文字が変わるちらつきを防ぐ
+        let merged = TranscriptEntries.merge(voice: dictionary.apply(to: live.utterances), typed: typedEntries, timeline: pause.timeline,
                                              pendingVoiceRows: live.pendingSpeakerRows,
                                              unconfirmedVoiceRows: live.unconfirmedRows(accurateFinalCount: liveSource.accurateFinalCount))
         snapshot.utterances = merged.utterances
-        snapshot.tentativeText = live.tentativeText
+        let tentative = live.tentativeText.map { dictionary.apply($0) }
+        snapshot.tentativeText = tentative?.text
+        snapshot.tentativeReplacements = tentative?.replacements ?? []
         snapshot.pendingSpeakerRows = merged.pendingSpeakerRows
         snapshot.unconfirmedRows = merged.unconfirmedRows
         traceUtteranceConfirmation(finalized: false)

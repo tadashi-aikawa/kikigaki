@@ -493,7 +493,7 @@ extension AppKitTests {
         #expect(banner.bubble.layer?.cornerRadius == 10)
         #expect(abs(banner.bubble.frame.midX - banner.bounds.midX) < 1)
         for row in window.rows.values {
-            let body = try #require(row.content.subviews.compactMap { $0 as? NSTextField }.first { $0.isSelectable })
+            let body = try #require(row.content.subviews.compactMap { $0 as? TranscriptBodyText }.first)
             #expect(row.speakerRevealCoin.frame.maxX <= body.frame.minX)
         }
         if reduceMotion {

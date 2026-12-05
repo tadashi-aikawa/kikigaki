@@ -12,7 +12,8 @@ public struct AICapture: Equatable, Sendable {
 
     public init(tokens: [TimedToken], speakers: [Int?], finalCount: Int, processedUntil: Double,
                 cutoff: Double, names: SpeakerNames, timeline: MeetingTimeline, typed: [Utterance] = [],
-                audioExclusion: AudioExclusion = AudioExclusion(), audioLevels: AudioLevelTrack? = nil) throws {
+                audioExclusion: AudioExclusion = AudioExclusion(), audioLevels: AudioLevelTrack? = nil,
+                dictionary: ReplacementDictionary = .empty) throws {
         guard cutoff.isFinite, cutoff >= 0, processedUntil.isFinite, processedUntil >= 0,
               finalCount >= 0, finalCount <= tokens.count, speakers.count == tokens.count,
               tokens.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end >= $0.start }),
@@ -21,9 +22,10 @@ public struct AICapture: Equatable, Sendable {
               else { throw AIError.invalid("capture boundary") }
         let count = tokens.prefix { $0.start < cutoff }.count
         let fixed = tokens.prefix(min(finalCount, count)).prefix { $0.end <= cutoff }.count
-        let utterances = names.diarizationEnabled
+        // 書き起こしウィンドウと同じ置換後の文字を渡す。仕様は docs/replacement-dictionary.md
+        let utterances = dictionary.apply(to: names.diarizationEnabled
             ? Aligner.utterances(tokens: Array(tokens.prefix(fixed)), speakers: Array(speakers.prefix(fixed)))
-            : UndiarizedTranscript.utterances(tokens: Array(tokens.prefix(fixed)))
+            : UndiarizedTranscript.utterances(tokens: Array(tokens.prefix(fixed))))
         // typedは送信操作時点の手入力と公開済みの画面の行の値コピーを受け取る。一時停止中にも届くよう境界の等号を含める。
         let merged = TranscriptEntries.merge(voice: utterances, typed: typed.filter { $0.start <= cutoff }, timeline: timeline)
         lines = TranscriptRenderer.lines(audioExclusion.included(merged.utterances, track: audioLevels), names: names, timeline: timeline)
@@ -31,7 +33,7 @@ public struct AICapture: Equatable, Sendable {
         let pendingExcluded = pending.first.flatMap { first in pending.last.map { last in
             audioExclusion.excludes(Utterance(speaker: nil, start: first.start, end: min(cutoff, last.end), text: ""), track: audioLevels)
         } } ?? false
-        let text = pendingExcluded ? "" : pending.map(\.text).joined()
+        let text = pendingExcluded ? "" : dictionary.apply(pending.map(\.text).joined()).text
         if let first = pending.first, let last = pending.last, !text.isEmpty {
             tail = AITentativeTail(text: text, startSeconds: first.start, endSeconds: min(cutoff, last.end))
         } else { tail = nil }

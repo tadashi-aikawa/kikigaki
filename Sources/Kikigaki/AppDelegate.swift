@@ -247,6 +247,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = TranscriptWindowController()
         window.minutesSplit.preview.herdrCommand = { [weak self] in self?.config?.ai?.herdrCommand }
         window.onRename = { session.rename(slot: $0, to: $1) }
+        window.onRegisterReplacement = { [weak self] variant, word in
+            let dictionary = try ReplacementDictionaryFile.register(variant: variant, to: word, at: Self.dictionaryPath())
+            // 語は会議の本文から選ぶので、診断フラグの無い通常ログには出さない
+            Self.log("辞書に登録した")
+            self?.applyDictionary(dictionary)
+        }
         window.onSubmitTyped = { session.submitTyped($0, images: $1) }
         window.onSelectMinutes = { try session.selectMinutes($0) }
         window.onSpeakerMappingChange = { session.setSpeakerMapping(source: $0, target: $1) }
@@ -274,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if session.snapshot.saved, let url = session.snapshot.markdownURL { NSWorkspace.shared.open(url) }
         }
         self.window = window
+        reloadDictionary()
         voiceCueNotification?.onClick = { [weak window] in
             if window?.window?.isMiniaturized == true { window?.window?.deminiaturize(nil) }
             window?.show()
@@ -303,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.updater = updater
         statusItem.onCheckForUpdates = { updater.checkForUpdates() }
         statusItem.onOpenConfigFile = { ConfigEditor.open(Self.configPath()) }
+        statusItem.onOpenDictionaryFile = { ConfigEditor.openDictionary(Self.dictionaryPath()) }
         self.statusItem = statusItem
 
         session.onChange = { [weak self] snapshot in
@@ -702,7 +710,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// 置換辞書を読み直す。読めなければ知らせ、前の辞書のまま続ける。仕様は docs/replacement-dictionary.md
+    private func reloadDictionary() {
+        do {
+            applyDictionary(try ReplacementDictionaryFile.load(from: Self.dictionaryPath()))
+        } catch {
+            Self.log("辞書の読み込みに失敗: \(error)")
+            showAlert("辞書ファイルを読み込めません", detail: "\(Self.dictionaryPath().path)\n\(error)")
+        }
+    }
+
+    private func applyDictionary(_ dictionary: ReplacementDictionary) {
+        session?.update(dictionary: dictionary)
+        window?.dictionaryWords = dictionary.entries.map(\.word)
+    }
+
     private func reloadConfig() {
+        // 辞書は設定と別のファイル。設定が読めなくても辞書は読み直す
+        reloadDictionary()
         let config: ResolvedConfig
         do {
             config = try Self.loadConfig()
@@ -882,6 +907,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `--config <path>` で設定ファイルを差し替えられる(開発・検証用。既定は ~/.config/kikigaki/config.toml)
     nonisolated static func configPath() -> URL {
         argument(after: "--config").map { URL(fileURLWithPath: $0) } ?? ConfigLoader.defaultPath()
+    }
+
+    nonisolated static func dictionaryPath() -> URL {
+        ReplacementDictionaryFile.url(nextTo: configPath())
     }
 
     nonisolated static func loadConfig() throws -> ResolvedConfig {

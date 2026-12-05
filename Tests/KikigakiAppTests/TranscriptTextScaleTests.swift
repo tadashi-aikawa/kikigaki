@@ -56,13 +56,13 @@ extension AppKitTests {
         #expect(controller.typedEntry.editor.selectedRange() == inputSelection)
         #expect(headerFonts.allSatisfy { $0.0.font == $0.1 })
         let first = try #require(document.rows.first as? TranscriptRow)
-        let body = try #require(descendants(first).compactMap { $0 as? NSTextField }.first { $0.stringValue == state.utterances[0].text })
-        #expect((body.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 30)
+        let body = try #require(descendants(first).compactMap { $0 as? TranscriptBodyText }.first { $0.string == state.utterances[0].text })
+        #expect((body.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 30)
         // 画面外の行も倍率を変更済みで、次のsnapshotで元のサイズへ戻らない。
         state.utterances[0].text += "追記"
         state.state = .idle; state.saved = true; state.tentativeText = nil
         controller.apply(state)
-        #expect((body.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 30)
+        #expect((body.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 30)
         let middle = document.rows[200]
         document.scroll(NSPoint(x: 0, y: middle.frame.minY + 11))
         let offset = middle.frame.minY - controller.scrollView.contentView.bounds.minY
@@ -220,7 +220,7 @@ extension AppKitTests {
         #expect(rows.contains { $0 is AITypedSendRow })
         #expect(rows.contains { $0 is AIReplyRow })
         let typed = try #require(rows.compactMap { $0 as? TranscriptRow }.last)
-        let typedBody = try #require(descendants(typed).compactMap { $0 as? TypedEntryBody }.first)
+        let typedBody = try #require(descendants(typed).compactMap { $0 as? TranscriptBodyText }.first)
         typedBody.setSelectedRange(NSRange(location: 1, length: 2))
         let reply = try #require(rows.compactMap { $0 as? AIReplyRow }.first { !$0.isFailure && !$0.isWaiting })
         let waiting = try #require(rows.compactMap { $0 as? AIReplyRow }.first { $0.isWaiting })
@@ -252,6 +252,9 @@ extension AppKitTests {
                 #expect(controller.typedEntry.editor.font?.pointSize == 14)
                 #expect(typedBody.selectedRange() == NSRange(location: 1, length: 2))
                 #expect((typedBody.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 15 * scale)
+                // 声の行も手入力と同じ本文ビューで描く
+                #expect(rows.flatMap { descendants($0).compactMap { $0 as? TranscriptBodyText } }.filter { !$0.string.isEmpty }
+                    .allSatisfy { ($0.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 15 * scale })
                 let imageLabel = try #require(descendants(typed).compactMap { $0 as? NSTextField }.first { $0.stringValue == "画像1" })
                 #expect(imageLabel.font?.pointSize == 11 * scale)
                 #expect(reply.quoteButton.expanded == quoteExpanded)
