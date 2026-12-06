@@ -281,6 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.applyDictionaries()
         }
         window.onDecideReplacement = { [weak self] eventID, decision in self?.decideReplacement(eventID, decision) }
+        window.onDecideMeetingOnly = { [weak self] in self?.decideMeetingOnly($0) }
         window.onSubmitTyped = { session.submitTyped($0, images: $1) }
         window.onSelectMinutes = { try session.selectMinutes($0) }
         window.onSpeakerMappingChange = { session.setSpeakerMapping(source: $0, target: $1) }
@@ -839,6 +840,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showAlert("提案の決定を保存できません", detail: decision == .registered
                 ? "辞書ファイルへの登録は済んでいます。提案は未確定のまま残ります"
                 : (error as? CustomStringConvertible)?.description ?? "\(error)")
+        }
+    }
+
+    /// 一覧の「すべてこの会議だけ」。辞書ファイルへは書かないので、決定を残すだけ。
+    /// 仕様は docs/replacement-dictionary.md の「提案の一覧」
+    private func decideMeetingOnly(_ eventIDs: [String]) {
+        guard let session else { return }
+        do { try session.decideMeetingOnly(eventIDs) }
+        catch {
+            Self.log("AIの提案の決定を保存できません: \(error)")
+            showAlert("提案の決定を保存できません", detail: (error as? CustomStringConvertible)?.description ?? "\(error)")
         }
     }
 

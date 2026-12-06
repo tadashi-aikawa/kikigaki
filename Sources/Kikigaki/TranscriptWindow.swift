@@ -13,6 +13,8 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     var projectDictionaryURL: URL?
     /// AIの置換辞書の提案への「登録」「却下」。イベントIDと決定を渡す。仕様は docs/ai-participant.md の「置換辞書の提案」
     var onDecideReplacement: ((String, AIReplacementSuggestion.Decision) -> Void)?
+    /// 「要判断」の一覧の「すべてこの会議だけ」。クリックした時点で一覧に並んでいた提案のイベントIDを渡す
+    var onDecideMeetingOnly: (([String]) -> Void)?
     var onSubmitTyped: ((String, [TypedImageDraft]) -> Bool)?
     let typedEntry = TypedEntryField()
     var onStartStop: (() -> Void)?
@@ -1050,6 +1052,7 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
         if let popover = replacementPopover, popover.isShown { popover.close(); return }
         let popover = AIReplacementPopover()
         popover.onDecide = { [weak self] eventID, decision in self?.onDecideReplacement?(eventID, decision) }
+        popover.onDecideAll = { [weak self] in self?.onDecideMeetingOnly?($0) }
         popover.onSelect = { [weak self] id in self?.compactFooter.onSelect?(id) }
         replacementPopover = popover
         updateReplacementList()

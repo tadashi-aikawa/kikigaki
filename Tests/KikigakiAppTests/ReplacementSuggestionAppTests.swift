@@ -242,7 +242,7 @@ extension AppKitTests {
         footer.replacements.callback?()
         let popover = try #require(controller.replacementPopover)
         #expect(popover.isShown)
-        #expect(popover.list.headingText == "辞書の提案")
+        #expect(popover.heading.stringValue == "辞書の提案")
         // 根拠の時刻と発言は、ツールチップで読む
         #expect(popover.list.pairViews.compactMap(\.toolTip).allSatisfy { $0.contains("の提案 · ") })
         #expect(popover.list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][この会議だけ][却下]",
@@ -383,6 +383,72 @@ extension AppKitTests {
                     .write(to: URL(fileURLWithPath: output).appendingPathComponent(name + ".png"))
             }
         }
+    }
+
+    @Test func 見出しのすべてこの会議だけは一覧に並んだ提案だけをまとめて決めて一覧を閉じる() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "ReplacementSuggestionAppTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = session(root)
+        let controller = TranscriptWindowController(shouldReduceMotion: { true }, minutesDefaults: defaults, textDefaults: defaults)
+        let window = try #require(controller.window)
+        window.setFrameAutosaveName("")
+        window.setFrameOrigin(NSPoint(x: 20000, y: 20000)); window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let footer = controller.compactFooter
+        let request = try await submit(session)
+        try suggest(session, request, misheard: "ハッシュアップ", correct: "ハッシュマップ")
+        try suggest(session, request, misheard: "時期リリース", correct: "次期リリース")
+        controller.apply(session.snapshot)
+        window.contentView?.layoutSubtreeIfNeeded()
+        var bulk: [[String]] = []
+        controller.onDecideMeetingOnly = { bulk.append($0) }
+        footer.replacements.callback?()
+        let popover = try #require(controller.replacementPopover)
+        // 見出しは一覧のスクロールの外で、一覧の上に固定する。ボタンは見出しの右端に置き、右端で切らない
+        let scroll = try #require(popover.list.enclosingScrollView)
+        let surface = try #require(scroll.superview)
+        #expect(popover.heading.superview === surface && popover.decideAll.superview === surface)
+        #expect(popover.heading.frame.minY >= scroll.frame.maxY && popover.decideAll.frame.minY >= scroll.frame.maxY)
+        #expect(popover.decideAll.frame.maxY <= surface.bounds.height && popover.decideAll.frame.maxX <= surface.bounds.width - 14)
+        #expect(popover.decideAll.frame.minX > popover.heading.frame.minX)
+        // 右端は行のカプセルの右端にそろう
+        let capsule = try #require(popover.list.decisionCapsules.first)
+        #expect(abs(surface.convert(capsule.bounds, from: capsule).maxX - popover.decideAll.frame.maxX) < 0.5)
+        #expect(popover.decideAll.segments.map(\.title) == [AIReplacementPopover.decideAllTitle] && !popover.decideAll.isHidden)
+        #expect(popover.decideAll.segments.first?.toolTip == AIReplacementPopover.decideAllTip)
+        #expect(popover.decideAll.segments.first?.accessibilityLabel() == "未確定の辞書の提案 2件をすべてこの会議だけにする")
+        // 見出しが一覧の中に重ならない
+        #expect(popover.list.pairViews.first?.frame.minY ?? 0 < 10)
+        if let output = ProcessInfo.processInfo.environment["KIKIGAKI_STATE_CAPTURE"],
+           let bitmap = surface.bitmapImageRepForCachingDisplay(in: surface.bounds) {
+            surface.cacheDisplay(in: surface.bounds, to: bitmap)
+            try bitmap.representation(using: NSBitmapImageRep.FileType.png, properties: [:])?
+                .write(to: URL(fileURLWithPath: output).appendingPathComponent("replacement-popover-decide-all.png"))
+        }
+        popover.decideAll.segments.first?.callback?()
+        // クリックした時点で一覧に並んでいた提案だけを渡す
+        #expect(bulk == [[id(request), "\(request.id)/replacement/2"]])
+
+        // 渡した提案を決めた後に届いた提案は、未確定のまま一覧に残る
+        try suggest(session, request, misheard: "持てば", correct: "保てば")
+        try session.decideMeetingOnly(bulk[0])
+        controller.apply(session.snapshot)
+        #expect(session.replacementSuggestion(id(request))?.decision == .meetingOnly)
+        #expect(session.replacementSuggestion("\(request.id)/replacement/2")?.decision == .meetingOnly)
+        #expect(popover.list.displayedLines.count == 1)
+        #expect(popover.decideAll.segments.first?.accessibilityLabel() == "未確定の辞書の提案 1件をすべてこの会議だけにする")
+        // 本文には当てたまま。後から届いた未確定の提案も当たっている
+        #expect(texts(session).first?.hasPrefix("ハッシュマップで保てば") == true)
+        #expect(texts(session).last?.hasPrefix("次期リリース") == true)
+        popover.decideAll.segments.first?.callback?()
+        try session.decideMeetingOnly(bulk[1])
+        controller.apply(session.snapshot)
+        window.contentView?.layoutSubtreeIfNeeded()
+        // 全部決めると一覧を閉じ、「要判断」も消える
+        #expect(controller.replacementPopover == nil)
+        #expect(footer.replacements.isHidden && !footer.hasReplacementSuggestions)
     }
 
     @Test func 別の会議へ切り替えると要判断の一覧を閉じる() async throws {

@@ -222,6 +222,26 @@ import Testing
         #expect(cancelled.contains("- 辞書の提案: ハッシュアップ → ハッシュマップ(当てていない、"))
     }
 
+    @Test func すべてこの会議だけは渡した未確定の提案だけを決め知らない提案があれば何も決めない() throws {
+        let r = try request()
+        var conversation = AIConversation(meetingID: r.envelope.meetingID)
+        try conversation.append(r)
+        try conversation.recordReplacement(event(r), accepted: true)
+        try conversation.recordReplacement(event(r, 2, misheard: "時期リリース", correct: "次期リリース"), accepted: true)
+        try conversation.recordReplacement(event(r, 3, misheard: "金型", correct: "KANAGATA"), accepted: true)
+        let ids = (1...3).map { "\(r.id)/replacement/\($0)" }
+        try conversation.decideReplacement(ids[0], .registered, at: Date(timeIntervalSince1970: 300))
+        // 知らない提案が混じれば、ほかの提案も決めない
+        #expect(throws: AIError.mismatch) { try conversation.decideMeetingOnly([ids[1], "\(r.id)/replacement/9"], at: Date()) }
+        #expect(conversation.replacementSuggestions.map(\.decision) == [.registered, .pending, .pending])
+        // 先に決めた提案は飛ばし、渡さなかった提案は未確定のまま残す
+        let decided = try conversation.decideMeetingOnly([ids[0], ids[1]], at: Date(timeIntervalSince1970: 400))
+        #expect(decided == [ids[1]])
+        #expect(conversation.replacementSuggestions.map(\.decision) == [.registered, .meetingOnly, .pending])
+        #expect(conversation.replacementSuggestions[1].decidedAt == Date(timeIntervalSince1970: 400))
+        #expect(try conversation.decideMeetingOnly([ids[1]], at: Date()).isEmpty)
+    }
+
     @Test func キーの既定とmanifest互換と型を検証する() throws {
         let old = ResolvedAIConfig(config: AIConfig(), home: URL(fileURLWithPath: "/tmp"))
         let enabled = ResolvedAIConfig(config: AIConfig(suggestReplacements: true), home: URL(fileURLWithPath: "/tmp"))

@@ -395,6 +395,23 @@ public struct AIConversation: Codable, Equatable, Sendable {
         try replacementSuggestions[index].decide(decision, at: date)
     }
 
+    /// 一覧の「すべてこの会議だけ」。渡した提案のうち、まだ決めていないものを「この会議だけ」にする。
+    /// 渡すのはクリックした時点で一覧に並んでいた提案。その後に届いた提案は巻き込まない。
+    /// 別の経路で先に決めた提案は飛ばす。知らない提案が1つでもあれば何も決めない。返り値は決めた提案
+    @discardableResult
+    public mutating func decideMeetingOnly(_ eventIDs: [String], at date: Date) throws -> [String] {
+        var next = replacementSuggestions
+        var decided: [String] = []
+        for eventID in eventIDs {
+            guard let index = next.firstIndex(where: { $0.event.eventID == eventID }) else { throw AIError.mismatch }
+            guard next[index].decision == .pending else { continue }
+            try next[index].decide(.meetingOnly, at: date)
+            decided.append(eventID)
+        }
+        replacementSuggestions = next
+        return decided
+    }
+
     public mutating func append(_ request: AIRequest) throws {
         guard request.envelope.meetingID == meetingID, request.number == questions.count + 1 else { throw AIError.mismatch }
         guard !questions.contains(where: { $0.request.id == request.id }) else { throw AIError.conflict }

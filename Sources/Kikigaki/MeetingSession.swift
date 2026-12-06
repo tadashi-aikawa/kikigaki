@@ -436,6 +436,12 @@ final class MeetingSession {
         try controller.decideReplacement(eventID, decision)
     }
 
+    /// 一覧の「すべてこの会議だけ」。辞書ファイルへは書かない
+    func decideMeetingOnly(_ eventIDs: [String]) throws {
+        guard let controller = aiRecord?.controller else { throw AIError.mismatch }
+        try controller.decideMeetingOnly(eventIDs)
+    }
+
     func replacementSuggestion(_ eventID: String) -> AIReplacementSuggestion? {
         aiRecord?.controller.conversation.replacementSuggestions.first { $0.event.eventID == eventID }
     }

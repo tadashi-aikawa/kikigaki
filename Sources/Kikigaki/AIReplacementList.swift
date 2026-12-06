@@ -18,6 +18,10 @@ final class AIReplacementListView: NSView {
         get { heading.stringValue }
         set { heading.stringValue = newValue }
     }
+    /// 見出しを一覧の中に出すか。フッターの一覧は見出しをスクロールの外へ固定するので出さない
+    var showsHeading = true {
+        didSet { heading.isHidden = !showsHeading; needsLayout = true }
+    }
     private(set) var suggestions: [AIReplacementSuggestion] = []
     private var editable = false
     private var textScale: CGFloat = 1
@@ -111,7 +115,7 @@ final class AIReplacementListView: NSView {
         line.status.font = .systemFont(ofSize: 12 * textScale)
     }
 
-    private var headingHeight: CGFloat { 22 * textScale }
+    private var headingHeight: CGFloat { showsHeading ? 22 * textScale : 0 }
     /// 1件の上下の余白
     private var padding: CGFloat { 5 * textScale }
     /// 2行とカプセルの間
@@ -306,7 +310,8 @@ final class AIReplacementPair: HoverButton {
     }
 }
 
-/// 1つの提案への3つの決定を1本のカプセルにまとめる。押した瞬間に決まり、選ばれた状態は持たない
+/// 1つの提案への3つの決定を1本のカプセルにまとめる。押した瞬間に決まり、選ばれた状態は持たない。
+/// 一覧の見出しの「すべてこの会議だけ」も、決める操作だと分かるよう同じ輪郭の1区画で出す
 final class AIDecisionCapsule: NSView {
     static let titles = ["登録", "この会議だけ", "却下"]
     /// 決める前に本文への効き目を確かめられるよう、ツールチップで言い切る
@@ -315,6 +320,7 @@ final class AIDecisionCapsule: NSView {
                        "この会議でも元の文字へ戻し、AIに同じ提案をさせない"]
     static let decisions: [AIReplacementSuggestion.Decision] = [.registered, .meetingOnly, .rejected]
     private(set) var segments: [AIDecisionSegment] = []
+    private let titles: [String]
     /// 輪郭は区画の上に重ねて描く。区画のホバーの背景が輪郭を隠さないため
     private let outline = Outline()
     var scale: CGFloat = 1 {
@@ -335,22 +341,29 @@ final class AIDecisionCapsule: NSView {
         }
     }
 
-    init(decide: @escaping (AIReplacementSuggestion.Decision) -> Void) {
+    convenience init(decide: @escaping (AIReplacementSuggestion.Decision) -> Void) {
+        self.init(Self.titles.indices.map { index in
+            (Self.titles[index], Self.tips[index], { decide(Self.decisions[index]) })
+        })
+    }
+    init(_ items: [(title: String, tip: String, action: () -> Void)]) {
+        titles = items.map(\.title)
         super.init(frame: .zero)
-        for (index, title) in Self.titles.enumerated() {
-            let decision = Self.decisions[index]
-            let segment = AIDecisionSegment(title, first: index == 0) { decide(decision) }
-            segment.toolTip = Self.tips[index]
+        for (index, item) in items.enumerated() {
+            let segment = AIDecisionSegment(item.title, first: index == 0, action: item.action)
+            segment.toolTip = item.tip
             addSubview(segment); segments.append(segment)
         }
         addSubview(outline)
     }
     required init?(coder: NSCoder) { fatalError() }
     override var intrinsicContentSize: NSSize {
-        NSSize(width: Self.width(at: scale), height: 22 * scale)
+        NSSize(width: Self.width(of: titles, at: scale), height: 22 * scale)
     }
-    /// 倍率を掛けたときの幅。区画の幅は文字の幅に左右の余白10ptずつを足したもの
-    static func width(at scale: CGFloat) -> CGFloat {
+    /// 3つの決定のカプセルの、倍率を掛けたときの幅
+    static func width(at scale: CGFloat) -> CGFloat { width(of: titles, at: scale) }
+    /// 区画の幅は文字の幅に左右の余白10ptずつを足したもの
+    static func width(of titles: [String], at scale: CGFloat) -> CGFloat {
         let font = NSFont.systemFont(ofSize: 12 * scale)
         return titles.reduce(0) { $0 + ceil(($1 as NSString).size(withAttributes: [.font: font]).width) + 20 * scale }
     }
@@ -410,9 +423,19 @@ final class AIReplacementPopover: NSObject {
         get { list.onDecide }
         set { list.onDecide = newValue }
     }
+    /// 見出しの「すべてこの会議だけ」。クリックした時点で一覧に並んでいた提案のイベントIDを渡す。スクロールで隠れた行も含む。
+    /// その後に届いた提案は巻き込まない。確認は挟まない。本文への当たり方は未確定と変わらないため
+    var onDecideAll: (([String]) -> Void)?
     /// 行のクリック。提案が付いた返事の行の行ID
     var onSelect: ((String) -> Void)?
     let list = AIReplacementListView()
+    /// 見出し。一覧のスクロールの外に固定し、件数が多くても「すべてこの会議だけ」を常に見せる
+    let heading = Washi.label("辞書の提案", size: 12, color: Washi.muted)
+    private(set) lazy var decideAll = AIDecisionCapsule([(Self.decideAllTitle, Self.decideAllTip, { [weak self] in
+        self?.decideAllPressed()
+    })])
+    static let decideAllTitle = "すべてこの会議だけ"
+    static let decideAllTip = "一覧の提案をすべて、辞書へは書かず、この会議だけ置き換えたままにする"
     private let popover = NSPopover()
     private let scroll = FittingScrollView()
 
@@ -443,6 +466,9 @@ final class AIReplacementPopover: NSObject {
     static let width: CGFloat = 480
     static let maxListHeight: CGFloat = 360
     private static let inset: CGFloat = 14
+    /// 見出しの高さと、見出しと一覧の間
+    private static let headingHeight: CGFloat = 22
+    private static let headingGap: CGFloat = 4
 
     override init() {
         super.init()
@@ -458,6 +484,9 @@ final class AIReplacementPopover: NSObject {
         scroll.heightFor = { [weak list] in list?.height(for: $0) ?? 0 }
         scroll.onDocumentResize = { [weak self] in self?.fitHeight() }
         content.addSubview(scroll)
+        list.showsHeading = false
+        content.addSubview(heading)
+        content.addSubview(decideAll)
         let controller = NSViewController()
         controller.view = content
         popover.contentViewController = controller
@@ -474,6 +503,9 @@ final class AIReplacementPopover: NSObject {
         if let shown, shown.suggestions == suggestions, shown.editable == editable { return }
         shown = (suggestions, editable)
         list.update(suggestions, editable: editable)
+        decideAll.isHidden = !editable
+        // 読み上げは押せる区画に付ける。VoiceOverがフォーカスするのは区画のボタン
+        decideAll.segments.first?.setAccessibilityLabel("未確定の辞書の提案 \(suggestions.count)件をすべてこの会議だけにする")
         let width = Self.width - Self.inset * 2
         // 常に出すスクロールバーの設定では、その幅だけ一覧を狭めてから高さを測る。折り返しが変わるため
         scroll.frame = NSRect(x: Self.inset, y: Self.inset, width: width, height: Self.maxListHeight)
@@ -490,11 +522,27 @@ final class AIReplacementPopover: NSObject {
     /// 開いている間にスクロールバーの形式が変わり、折り返しで一覧の高さが変わったときも合わせ直す
     private func fitHeight() {
         let visible = min(list.frame.height, Self.maxListHeight)
-        let size = NSSize(width: Self.width, height: visible + Self.inset * 2)
+        let size = NSSize(width: Self.width, height: visible + Self.headingHeight + Self.headingGap + Self.inset * 2)
+        let width = Self.width - Self.inset * 2
+        // 見出しは一覧の上に固定する。内容のビューは下から積む座標
+        let top = Self.inset + visible + Self.headingGap
+        heading.frame = NSRect(x: Self.inset, y: top + (Self.headingHeight - 18) / 2, width: width / 2, height: 18)
+        // 右端は行のカプセルの右端にそろえる。常に出すスクロールバーの設定では、その幅だけ一覧が狭い
+        let button = decideAll.intrinsicContentSize
+        let right = Self.inset + min(width, scroll.documentWidth)
+        decideAll.frame = NSRect(x: right - button.width, y: top + (Self.headingHeight - button.height) / 2,
+                                 width: button.width, height: button.height)
         guard scroll.frame.height != visible || popover.contentSize != size else { return }
-        scroll.frame = NSRect(x: Self.inset, y: Self.inset, width: Self.width - Self.inset * 2, height: visible)
+        scroll.frame = NSRect(x: Self.inset, y: Self.inset, width: width, height: visible)
         popover.contentSize = size
         popover.contentViewController?.view.setFrameSize(size)
+    }
+
+    /// クリックした時点で一覧に並んでいる提案だけを渡す
+    private func decideAllPressed() {
+        let ids = list.suggestions.filter { $0.decision == .pending }.map(\.event.eventID)
+        guard !ids.isEmpty else { return }
+        onDecideAll?(ids)
     }
 
     func present(relativeTo rect: NSRect, of view: NSView) {

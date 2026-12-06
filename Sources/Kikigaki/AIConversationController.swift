@@ -653,6 +653,15 @@ final class AIConversationController {
         onChange?()
     }
 
+    /// 一覧の「すべてこの会議だけ」。まとめて1回で保存する
+    func decideMeetingOnly(_ eventIDs: [String]) throws {
+        guard !discarded else { throw AIError.invalidTransition }
+        var next = conversation
+        guard try !next.decideMeetingOnly(eventIDs, at: Date()).isEmpty else { return }
+        try commit(next)
+        onChange?()
+    }
+
     func scan() {
         guard !discarded else { return }
         let oldWarning = warning, oldInvalid = invalidInboxFiles
