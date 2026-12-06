@@ -166,7 +166,7 @@ avatar = "~/Pictures/avatars/tanaka.png"
 | `model`<span class="since">v0.4.0 から</span> | CLIの既定 | モデル名 |
 | `effort`<span class="since">v0.4.0 から</span> | CLIの既定 | 推論の強さ。値は下記 |
 | `address`<span class="since">v0.4.0 から</span> | `迅雷へ` | 宛名。末尾の「へ」を除いた部分が会議でのAIエージェントの名前になる |
-| `avatar`<span class="since">v0.4.0 から</span> | 紫のイニシャル | AIエージェントの返事の行に出す画像。`[[speakers]]` と同じくローカルパスかHTTP・HTTPSのURL |
+| `avatar`<span class="since">v0.4.0 から</span> | 紫のイニシャル | AIエージェントの返事の行と、アラートのパネルに出す画像。`[[speakers]]` と同じくローカルパスかHTTP・HTTPSのURL |
 | `cwd`<span class="since">v0.4.0 から</span> | `~/Library/Application Support/KIKIGAKI/ai-work/` | AIエージェントを起動する作業ディレクトリ。絶対パスか `~/` から始まるパスで、存在するディレクトリを書く |
 | `extraArgs`<span class="since">v0.4.0 から</span> | 空 | CLIへの追加の引数。使える指定は下記 |
 

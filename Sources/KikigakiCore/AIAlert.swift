@@ -129,13 +129,24 @@ public struct AIAlertQueue: Equatable, Sendable {
         public let participantName: String
         public let body: String
         public let receivedAt: Date
-        public init(meetingID: UUID, requestID: UUID, participantName: String, body: String, receivedAt: Date) {
+        /// 送信元の宛先の `avatar`。無ければ名前の頭文字で描く
+        public let avatar: String?
+        public init(meetingID: UUID, requestID: UUID, participantName: String, body: String, receivedAt: Date,
+                    avatar: String? = nil) {
             self.meetingID = meetingID; self.requestID = requestID
             self.participantName = participantName; self.body = body; self.receivedAt = receivedAt
+            self.avatar = avatar
         }
-        public init(meetingID: UUID, record: AIAlertRecord, request: AIRequest) {
+        public init(meetingID: UUID, record: AIAlertRecord, request: AIRequest, avatar: String? = nil) {
             self.init(meetingID: meetingID, requestID: request.id, participantName: request.envelope.participant.participantName,
-                      body: record.event.body, receivedAt: record.receivedAt)
+                      body: record.event.body, receivedAt: record.receivedAt, avatar: avatar)
+        }
+        /// 送信元の枠のアバターを会議のプロファイルから引く。単一プロファイルの会議は枠を省くので、既定の枠で引く。
+        /// 枠が会議の記録に無ければほかの枠へは戻さない。別のAIのアバターになるため。
+        public init(meetingID: UUID, record: AIAlertRecord, request: AIRequest, profiles: [ResolvedAIConfig], defaultSlot: Int) {
+            let slot = request.envelope.participant.profileSlot ?? defaultSlot
+            self.init(meetingID: meetingID, record: record, request: request,
+                      avatar: profiles.first { $0.slot == slot }?.avatar)
         }
     }
 

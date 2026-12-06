@@ -28,10 +28,10 @@ import KikigakiCore
         #expect(controller.panel.isVisible && controller.panel.contentView === controller.card)
         #expect(controller.card.bodyLabel.stringValue == first.body)
         #expect(controller.card.timeLabel.stringValue == "09:55:00  ほか1件")
-        // 見出しは名前と時刻だけ。種類の語は置かない。カードの直下の文字はアバター・名前・時刻・保存の失敗の4つ
+        // 見出しは名前と時刻だけ。種類の語は置かない。カードの直下の文字は名前・時刻・保存の失敗の3つ
         let card = controller.card
         let fields = card.subviews.compactMap { $0 as? NSTextField }
-        let expected = [card.avatar, card.nameLabel, card.timeLabel, card.failureLabel]
+        let expected = [card.nameLabel, card.timeLabel, card.failureLabel]
         #expect(fields.count == expected.count && fields.allSatisfy { field in expected.contains { $0 === field } })
         #expect(card.nameLabel.stringValue == "迅雷")
         #expect(controller.panel.frame.width == AIAlertPanelController.width)
@@ -40,6 +40,27 @@ import KikigakiCore
         #expect(controller.card.bodyLabel.stringValue == "次の件" && controller.card.timeLabel.stringValue == "09:56:00")
         controller.card.acknowledgeButton.onClick?()
         #expect(acknowledged == [first, second] && !controller.panel.isVisible)
+    }
+
+    @Test func 送信元のavatarの画像をアバターに出し無ければ名前の頭文字にする() async throws {
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
+                                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        let store = AvatarStore(cacheDirectory: FileManager.default.temporaryDirectory, log: { _ in },
+                                loadImageData: { _, _ in png })
+        let controller = AIAlertPanelController(avatars: store)
+        defer { controller.panel.orderOut(nil) }
+        controller.add(.init(meetingID: UUID(), requestID: UUID(), participantName: "迅雷", body: "画像なし",
+                             receivedAt: Date(timeIntervalSince1970: 10)), screen: NSScreen.screens.first)
+        #expect(controller.card.avatar.image == nil && controller.card.avatar.initial == "迅")
+        #expect(controller.card.avatar.accent?.background == Washi.ai.background)
+        controller.acknowledgeCurrent()
+        controller.add(.init(meetingID: UUID(), requestID: UUID(), participantName: "迅雷", body: "画像あり",
+                             receivedAt: Date(timeIntervalSince1970: 20), avatar: "/tmp/jinrai.png"),
+                       screen: NSScreen.screens.first)
+        for _ in 0..<100 where controller.card.avatar.image == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(controller.card.avatar.image != nil)
     }
 
     @Test func あとでで件数のバッジへ畳みクリックと新しいアラートでパネルへ戻す() {
@@ -81,13 +102,13 @@ import KikigakiCore
     }
 
     /// `KIKIGAKI_UI_CAPTURE=<出力先>` のときだけ、1件・2件・長い本文・保存の失敗・畳んだバッジを撮る。
-    @Test func パネルとバッジを撮る() throws {
+    @Test func パネルとバッジを撮る() async throws {
         guard let path = ProcessInfo.processInfo.environment["KIKIGAKI_UI_CAPTURE"] else { return }
         let controller = AIAlertPanelController()
         controller.timeZone = TimeZone(identifier: "Asia/Tokyo")!
         defer { controller.panel.orderOut(nil) }
-        func shoot(_ name: String) throws {
-            let view = try #require(controller.panel.contentView)
+        func shoot(_ name: String, _ target: AIAlertPanelController? = nil) throws {
+            let view = try #require((target ?? controller).panel.contentView)
             view.layoutSubtreeIfNeeded()
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -107,6 +128,19 @@ import KikigakiCore
         try shoot("failed")
         controller.collapse()
         try shoot("badge")
+        // `KIKIGAKI_DEBUG_AI_AVATAR` があれば、その画像のアバターの1件を別のパネルで撮る。
+        // ほかの撮影の条件を変えず、読み込めなくても先の撮影は済んでいるよう最後に撮る。
+        if let avatar = ProcessInfo.processInfo.environment["KIKIGAKI_DEBUG_AI_AVATAR"] {
+            let other = AIAlertPanelController()
+            other.timeZone = controller.timeZone
+            defer { other.panel.orderOut(nil) }
+            other.add(.init(meetingID: UUID(), requestID: UUID(), participantName: "迅雷", body: item(0).body,
+                            receivedAt: Date(timeIntervalSince1970: 57 * 60), avatar: avatar), screen: NSScreen.screens.first)
+            for _ in 0..<200 where other.card.avatar.image == nil { try await Task.sleep(for: .milliseconds(10)) }
+            // URLの認証情報をログへ出さない。取得の失敗の詳細はAvatarStoreのログに任せる。
+            try #require(other.card.avatar.image != nil, "KIKIGAKI_DEBUG_AI_AVATAR の画像を読み込めない")
+            try shoot("avatar", other)
+        }
     }
 
     @Test func 確認を保存できなければ同じアラートを出したまま失敗を示す() {

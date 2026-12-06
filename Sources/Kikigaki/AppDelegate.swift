@@ -246,11 +246,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         aiStore.onNewAlert = { [weak self] id, alert, request in
             guard let self else { return }
-            let profiles = self.aiStore?.records[id]?.manifest.profiles ?? []
+            let record = self.aiStore?.records[id]
+            let profiles = record?.manifest.profiles ?? []
             let slot = request.envelope.participant.profileSlot
             let source = profiles.first { $0.slot == slot } ?? profiles.first
             if AIReplyNotice.alertEnabled(source?.notifySound) { NSSound(named: "Glass")?.play() }
-            aiAlerts.add(.init(meetingID: id, record: alert, request: request))
+            aiAlerts.add(.init(meetingID: id, record: alert, request: request, profiles: profiles,
+                               defaultSlot: record?.controller.defaultSlot ?? 1))
         }
         let session = MeetingSession(config: config, models: { [weak self] in
             guard let self else { throw CancellationError() }

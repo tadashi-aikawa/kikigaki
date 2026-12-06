@@ -5,14 +5,16 @@ import Testing
 @Suite struct AIAlertTests {
     private let now = Date(timeIntervalSince1970: 1000)
     private let tokyo = TimeZone(identifier: "Asia/Tokyo")!
-    private func request(_ conversation: AIConversation, meeting: UUID? = nil) throws -> AIRequest {
+    private func request(_ conversation: AIConversation, meeting: UUID? = nil, slot: Int? = nil) throws -> AIRequest {
         var history = try AIStreamHistory(meetingID: meeting ?? conversation.meetingID)
         let root = URL(fileURLWithPath: "/tmp/alert-tests")
         let snapshot = try history.prepare(lines: ["[15:30:00] タダシ: 16時前に見積もりの件を思い出させて"], outputDirectory: root)
         let participant = AIParticipantContext(streamID: history.streamID, requestID: UUID(), sessionGeneration: 1,
             participantName: "迅雷", cliPath: "/tmp/helper",
-            sessionPath: root.appendingPathComponent(".kikigaki-context/\(snapshot.meetingID)/ai/sessions/1.json").path,
-            requestToken: "token", question: "続き", capturedAt: now, audioCutoffSeconds: 1)
+            sessionPath: root.appendingPathComponent(".kikigaki-context/\(snapshot.meetingID)/"
+                + AIEnvelope.sessionPath(slot: slot, generation: 1)).path,
+            requestToken: "token", question: "続き", capturedAt: now, audioCutoffSeconds: 1,
+            profile: slot.map { "宛先\($0)" }, profileSlot: slot)
         return try AIRequest(envelope: AIEnvelope(snapshot: snapshot, participant: participant), number: conversation.questions.count + 1)
     }
     private func sent() throws -> (AIConversation, AIRequest) {
@@ -130,6 +132,23 @@ import Testing
         _ = queue.acknowledgeCurrent(); _ = queue.acknowledgeCurrent()
         let empty = queue.acknowledgeCurrent()
         #expect(queue.display == .hidden && empty == nil)
+    }
+
+    @Test func アバターは送信元の枠から引き枠を省いた単一プロファイルは既定の枠で引く() throws {
+        let home = URL(fileURLWithPath: "/Users/test")
+        let profiles = [ResolvedAIConfig(config: AIConfig(name: "一", avatar: "~/one.png"), home: home, slot: 1),
+                        ResolvedAIConfig(config: AIConfig(name: "二", avatar: "https://example.com/two.webp"), home: home, slot: 2)]
+        let state = AIConversation(meetingID: UUID())
+        func avatar(slot: Int?, profiles: [ResolvedAIConfig], defaultSlot: Int = 1) throws -> String? {
+            let value = try request(state, slot: slot)
+            let record = AIAlertRecord(event: try AIAlertEvent(request: value, body: "見積もり", recordedAt: now), receivedAt: now)
+            return AIAlertQueue.Item(meetingID: state.meetingID, record: record, request: value,
+                                     profiles: profiles, defaultSlot: defaultSlot).avatar
+        }
+        #expect(try avatar(slot: nil, profiles: Array(profiles.prefix(1))) == "/Users/test/one.png")
+        #expect(try avatar(slot: 2, profiles: profiles) == "https://example.com/two.webp")
+        // 記録に無い枠は、ほかの枠の画像へ戻さない。
+        #expect(try avatar(slot: 3, profiles: profiles) == nil)
     }
 
     @Test func あとでで畳み新しいアラートとクリックでパネルへ戻す() {

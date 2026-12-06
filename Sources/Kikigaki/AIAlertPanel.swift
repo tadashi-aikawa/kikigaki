@@ -22,10 +22,11 @@ final class AIAlertPanelController {
     var onAcknowledge: ((AIAlertQueue.Item) -> Bool)?
     /// 時刻の表記。テストで固定する
     var timeZone: TimeZone = .current
-    let card = AIAlertCardView()
+    let card: AIAlertCardView
     let badge = AIAlertBadgeView()
 
-    init() {
+    init(avatars: AvatarStore? = nil) {
+        card = AIAlertCardView(avatars: avatars ?? AvatarStore())
         card.onLater = { [weak self] in self?.collapse() }
         card.onAcknowledge = { [weak self] in self?.acknowledgeCurrent() }
         badge.onClick = { [weak self] in self?.expand() }
@@ -123,7 +124,10 @@ final class AIAlertWindow: NSPanel {
 /// 見出しに種類の語は置かない。パネルの出方とボタンで分かることを重ねて言わないため。
 final class AIAlertCardView: NSView {
     static let padding = NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16)
-    let avatar = NSTextField(labelWithString: "")
+    /// 会話欄のAIの行と同じアバター。送信元の `avatar` の画像、無ければ紫の頭文字
+    let avatar = AvatarView(frame: NSRect(x: 0, y: 0, width: 24, height: 25))
+    private let avatars: AvatarStore
+    private var avatarSource: String?
     let nameLabel = NSTextField(labelWithString: "")
     let timeLabel = NSTextField(labelWithString: "")
     let bodyLabel = NSTextField(wrappingLabelWithString: "")
@@ -136,20 +140,20 @@ final class AIAlertCardView: NSView {
     var onLater: (() -> Void)?
     var onAcknowledge: (() -> Void)?
 
-    override init(frame: NSRect) {
+    init(frame: NSRect = .zero, avatars: AvatarStore? = nil) {
+        self.avatars = avatars ?? AvatarStore()
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Washi.paper.cgColor
         layer?.cornerRadius = 12
         layer?.borderWidth = 1
         layer?.borderColor = Washi.rule.cgColor
-        avatar.alignment = .center
-        avatar.font = .systemFont(ofSize: 12, weight: .bold)
-        avatar.textColor = Washi.ai.foreground
-        avatar.wantsLayer = true
-        avatar.layer?.backgroundColor = Washi.ai.background.cgColor
-        avatar.layer?.cornerRadius = 12
-        avatar.drawsBackground = false
+        avatar.accent = Washi.ai
+        // 画像は読み込みを待たずに出し、届いたら差し替える。
+        self.avatars.onChange = { [weak self] in
+            guard let self else { return }
+            avatar.image = self.avatars.image(for: avatarSource)
+        }
         nameLabel.font = .systemFont(ofSize: 14, weight: .bold)
         nameLabel.textColor = Washi.ink
         nameLabel.lineBreakMode = .byTruncatingTail
@@ -184,7 +188,10 @@ final class AIAlertCardView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func show(_ item: AIAlertQueue.Item, others: Int, timeZone: TimeZone, failed: Bool = false) {
-        avatar.stringValue = item.participantName.first.map(String.init) ?? "?"
+        avatar.initial = item.participantName.first.map(String.init) ?? "?"
+        avatarSource = item.avatar
+        avatar.image = avatars.image(for: item.avatar)
+        avatar.needsDisplay = true
         nameLabel.stringValue = item.participantName
         let time = AIAlertRecord.time(item.receivedAt, timeZone: timeZone)
         timeLabel.stringValue = others > 0 ? "\(time)  ほか\(others)件" : time
@@ -227,7 +234,7 @@ final class AIAlertCardView: NSView {
     override func layout() {
         super.layout()
         let left = Self.padding.left, top = Self.padding.top
-        avatar.frame = NSRect(x: left, y: top, width: 24, height: 24)
+        avatar.frame = NSRect(x: left, y: top, width: 24, height: 25)
         timeLabel.sizeToFit()
         let timeWidth = timeLabel.frame.width
         timeLabel.frame = NSRect(x: bounds.width - Self.padding.right - timeWidth, y: top + 4, width: timeWidth, height: 17)
