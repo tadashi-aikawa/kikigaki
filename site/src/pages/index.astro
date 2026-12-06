@@ -59,7 +59,7 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
               <span class="name"><b>KIKIGAKI</b><i>聞書</i></span>
             </div>
             <h1>{heading}</h1>
-            <p class="sub">会議も、ひとりの声も、話す人ごとにMarkdownへ</p>
+            <p class="sub">『会議の発言』も『独り言』もMarkdownへ</p>
             <div class="hero-command">
               <code id="hero-install-command">{installCommand}</code>
               <button type="button" data-copy="hero-install-command" aria-label="インストールコマンドをコピー">コピー</button>
@@ -138,8 +138,7 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
                 </div>
               </Media>
             </div>
-            <div class="tag t">会議で</div>
-            <h3>話す人ごとに、AIも席に</h3>
+            <h3>会議で</h3>
             <p>誰が何を言ったかを分けて書き留めます。<br />AIエージェントは流れを読んで、論点や議事録をまとめます。</p>
           </div>
 
@@ -163,8 +162,7 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
                 </div>
               </Media>
             </div>
-            <div class="tag g">ひとりで</div>
-            <h3>ひとりの声を、AIと形に</h3>
+            <h3>ひとりで</h3>
             <p>プレゼンの練習やアイデアの壁打ちに。<br />話した言葉をAIエージェントが拾って、構成やメモにまとめます。</p>
           </div>
         </div>
@@ -203,9 +201,8 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
             </div>
           </div>
           <div class="text">
-            <div class="tag t">話者の聞き分け</div>
-            <h3>声の違いで、話す人を分ける</h3>
-            <p>最大8人まで聞き分けて、行を分けます。<br />この時点では話者A、話者Bのままです。<br />まだ変わるかもしれない行は薄く、決まると濃くなります。</p>
+            <h3>話者の聞き分け</h3>
+            <p>声の違いで、最大8人まで話す人を分けます。<br />この時点では話者A、話者Bのままです。<br />決まる前の行は薄く、決まると濃くなります。</p>
           </div>
         </div>
 
@@ -221,13 +218,29 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
             </div>
           </div>
           <div class="text">
-            <div class="tag g">話者の推定</div>
-            <h3>誰なのかは、AIが推定する</h3>
-            <p>名乗りや呼びかけに限らず、会話の文脈からも、<br />AIエージェントが話者の名前を推定します。<br />自分で付けることも、推定を直すこともできます。</p>
+            <h3>話者の推定</h3>
+            <p>話者の名前を、AIエージェントが推定します。<br />手がかりは名乗りや呼びかけと、会話の文脈です。<br />自分で付けることも、推定を直すこともできます。</p>
           </div>
         </div>
 
         <div class="pt">
+          <div class="shot">
+            <div class="sheet media-clip">
+              <Media src="captures/screen-lane-wide.webp" alt="発言の右に、そのとき映っていたスライドが並ぶ書き起こし">
+                <div class="ph ph-shot">
+                  <div class="what"><b>キャプチャ</b>発言の右の画像レーンに、そのとき映っていたスライドが並ぶところ。</div>
+                  <small>画面仮置き</small>
+                </div>
+              </Media>
+            </div>
+          </div>
+          <div class="text">
+            <h3>画面の記録</h3>
+            <p>映した資料を、発言の横に残します。<br />切り替わった画面を撮り、話していた発言に並べます。<br />AIエージェントも、映っていた資料を読めます。</p>
+          </div>
+        </div>
+
+        <div class="pt r">
           <div class="shot">
             <div class="sheet media-clip">
               <Media src="captures/ai-reply.webp" alt="発話の行の間に並ぶAIエージェントの返事">
@@ -239,9 +252,25 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
             </div>
           </div>
           <div class="text">
-            <div class="tag g">AIも同じ流れに</div>
-            <h3>AIの返事が話と並ぶ</h3>
-            <p>頼んだ返事が、話の流れの中に入ってきます。<br />返事をするのはAIエージェント。頼み方は自分で決められます。</p>
+            <h3>AIエージェント連携</h3>
+            <p>AIエージェントが会話に参加して返事をします。<br />プロンプトやふるまいは自分で決められます。<br />Claude Code か Codex のCLIが必要です。</p>
+          </div>
+        </div>
+
+        <div class="pt">
+          <div class="shot">
+            <div class="sheet media-clip">
+              <Media src="captures/teaser-replacements.webp" alt="AIエージェントの返事の下に、時期リリースを次期リリースに、キキガキをKIKIGAKIに直す辞書の提案が並ぶところ">
+                <div class="ph ph-shot">
+                  <div class="what"><b>キャプチャ</b>AIエージェントの返事の下に、辞書の提案が並ぶところ。</div>
+                  <small>画面仮置き</small>
+                </div>
+              </Media>
+            </div>
+          </div>
+          <div class="text">
+            <h3>固有名詞の辞書</h3>
+            <p>製品名や人の名前を、辞書で正しく書き直します。<br />音声認識が知らない言葉も、登録すれば直ります。<br />直す言葉は、AIエージェントも見つけて提案します。</p>
           </div>
         </div>
 
@@ -257,9 +286,8 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
             </div>
           </div>
           <div class="text">
-            <div class="tag s">議事録</div>
-            <h3>議事録をその場で読む</h3>
-            <p>AIエージェントが書いた議事録を、<br />書き起こしの右に開いて読めます。<br />書き換わると表示も追いつきます。</p>
+            <h3>議事録ペイン</h3>
+            <p>議事録を、書き起こしの右に開いて読めます。<br />AIエージェントが書き換えると、すぐ表示に出ます。</p>
           </div>
         </div>
 
@@ -275,9 +303,8 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
             </div>
           </div>
           <div class="text">
-            <div class="tag s">ボード</div>
-            <h3>いま何の話かを、一枚で</h3>
-            <p>論点と決まったことを、<br />AIエージェントが一枚の図に更新し続けます。<br />話が進むと、いまの論点の印も動きます。</p>
+            <h3>ボード</h3>
+            <p>いま何の話かを、一枚の図で見られます。<br />AIエージェントが論点と決まったことを更新します。<br />話が進むと、いまの論点の印も動きます。</p>
           </div>
         </div>
 
@@ -293,9 +320,8 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
             </div>
           </div>
           <div class="text">
-            <div class="tag t">システム音声</div>
-            <h3>Macで鳴る音も書き起こす</h3>
-            <p>イヤホンで聞いているオンライン会議の相手の声も、<br />マイクの声と一緒に取り込めます。</p>
+            <h3>オンライン会議</h3>
+            <p>Macで鳴っている相手の声も書き起こします。<br />イヤホンで聞いていても、<br />マイクの声と一緒に取り込めます。</p>
           </div>
         </div>
       </section>
@@ -600,24 +626,6 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
     color: var(--washi-placeholder);
   }
 
-  .tag {
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-  }
-
-  .tag.t {
-    color: var(--washi-teal);
-  }
-
-  .tag.g {
-    color: var(--washi-gold);
-  }
-
-  .tag.s {
-    color: var(--washi-sumi);
-  }
-
   /* ファーストビュー */
   .hero {
     position: relative;
@@ -858,13 +866,8 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
     stroke-linejoin: round;
   }
 
-  .pl .tag {
-    display: inline-block;
-    margin-top: 18px;
-  }
-
   .pl h3 {
-    margin-top: 6px;
+    margin-top: 18px;
     font-size: 26px;
     font-weight: 600;
     letter-spacing: 0.04em;
@@ -1016,6 +1019,18 @@ const installCommand = "brew install --cask tadashi-aikawa/tap/kikigaki";
 
   .pt:nth-child(5) .sheet {
     transform: rotate(-0.4deg);
+  }
+
+  .pt:nth-child(6) .sheet {
+    transform: rotate(0.45deg);
+  }
+
+  .pt:nth-child(7) .sheet {
+    transform: rotate(-0.5deg);
+  }
+
+  .pt:nth-child(8) .sheet {
+    transform: rotate(0.4deg);
   }
 
   h3 {
