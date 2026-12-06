@@ -56,7 +56,8 @@ extension AppKitTests {
                     #expect(progress.currentStage == .editing)
                 } else { #expect(row.noteText.contains("追記 1: 反映済み") && row.noteText.contains("追記 2: #2へ送り直し")) }
                 let notes = try #require(row.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == row.noteText })
-                #expect((notes.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 12 * scale)
+                // 経緯の注記はモデル表記と同じ11ptに倍率を掛ける
+                #expect((notes.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 11 * scale)
                 for width: CGFloat in [420, 900] {
                     row.frame = NSRect(x: 0, y: 0, width: width, height: row.height(for: width))
                     row.layoutSubtreeIfNeeded()

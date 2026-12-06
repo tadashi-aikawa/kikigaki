@@ -253,6 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if AIReplyNotice.alertEnabled(source?.notifySound) { NSSound(named: "Glass")?.play() }
             aiAlerts.add(.init(meetingID: id, record: alert, request: request, profiles: profiles,
                                defaultSlot: record?.controller.defaultSlot ?? 1))
+            // 会話欄の「未確認」の色はパネルに出ているかで決まる。記録の変更より後にパネルへ積むことがあるので描き直す
+            if let session = self.session { self.applyToWindow(session.snapshot) }
         }
         let session = MeetingSession(config: config, models: { [weak self] in
             guard let self else { throw CancellationError() }
@@ -348,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.statusItem?.update(state: snapshot.state, elapsed: snapshot.elapsed, transcribingFile: snapshot.transcribingFile,
                                     reviewingFile: snapshot.reviewingFile)
-            self.window?.apply(snapshot)
+            self.applyToWindow(snapshot)
             // 撮れなくなったディスプレイが外れていたら、書き起こしウィンドウのある画面へ知らせを出す。
             self.screenIndicator.update(snapshot.screenIndicator, fallback: self.window?.window?.screen)
             #if DEBUG
@@ -651,6 +653,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let dir = config?.outputDir else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(dir)
+    }
+
+    /// 書き起こしウィンドウへ渡す前に、アラートのパネルに出ている依頼を足す。パネルは会議をまたいでアプリに1つなので、
+    /// 会議のセッションは知らない
+    private func applyToWindow(_ snapshot: SessionSnapshot) {
+        var snapshot = snapshot
+        snapshot.ai?.alertsInPanel = Set(aiAlerts.queue.items.map(\.requestID))
+        window?.apply(snapshot)
     }
 
     private func performReplayDebugActions(_ snapshot: SessionSnapshot) {

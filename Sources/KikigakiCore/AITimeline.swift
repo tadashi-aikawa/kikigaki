@@ -49,6 +49,9 @@ public enum AITimeline {
         /// 送信の行に取消を出すか。送達不明は返事の行を作らないので、ここでしか取り消せない。
         public let canCancel: Bool
         public var resolution: AIQuestionResolution? = nil
+        /// 返事の行に付いたアラート。注記には混ぜず、本文の下へ付随物として出す。
+        /// 返事の行が無い送達不明・取消の依頼は、送信の行の注記に出すのでここはnil。
+        public var alert: AIAlertRecord? = nil
 
         public var isSend: Bool {
             switch kind {
@@ -130,7 +133,6 @@ public enum AITimeline {
                let number = conversation.questions.first(where: { $0.request.id == child })?.request.number {
                 notes.append("#\(number)で返答")
             }
-            if let alert = question.alert { notes.append(alert.note()) }
             // 引用は手動typedの送信だけに添える。声は発話そのものが送信文で、自動は毎回同じ定型文になる。
             let quote = sendKind == .sendRow ? request.displayQuestion : ""
             built.append((Item(requestID: request.id, number: request.number, participantName: participant.participantName,
@@ -141,7 +143,7 @@ public enum AITimeline {
                                notes: notes, timeRange: request.timeRange,
                                needsAnswer: question.state == .needsInput
                                  && !AIQuestion.isAnswered(question, in: conversation.questions),
-                               canCancel: false, resolution: question.resolution),
+                               canCancel: false, resolution: question.resolution, alert: question.alert),
                           rank: rank(anchor), sortDate: arrival, side: 1,
                           // 返事同士は記録順。記録の無い送信前失敗は同着の先頭へ置く。
                           order: question.resultOrder ?? -1))

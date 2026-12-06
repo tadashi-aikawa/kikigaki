@@ -75,13 +75,17 @@ public struct AIAlertRecord: Codable, Equatable, Sendable {
     }
     public var isAcknowledged: Bool { acknowledgedAt != nil }
 
-    /// 会話欄の注記。本文の冒頭と確認の状態を1つにする。
+    /// 送信の行の注記。本文の冒頭と確認の状態を1つにする。返事の行はアラートを注記にせず、本文の下へ別に出す。
     /// 注記どうしは「 · 」でつなぐので、この中では区切りに使わない。
     public func note(timeZone: TimeZone = .current) -> String {
         let line = event.oneLine
         let excerpt = line.count > 40 ? String(line.prefix(40)) + "…" : line
-        let state = acknowledgedAt.map { "確認 " + Self.time($0, timeZone: timeZone) } ?? "未確認"
-        return "アラート「\(excerpt)」\(state)"
+        return "アラート「\(excerpt)」\(status(timeZone: timeZone))"
+    }
+
+    /// 確認の状態。「未確認」か「確認 HH:MM:SS」
+    public func status(timeZone: TimeZone = .current) -> String {
+        acknowledgedAt.map { "確認 " + Self.time($0, timeZone: timeZone) } ?? "未確認"
     }
 
     public static func time(_ date: Date, timeZone: TimeZone) -> String {

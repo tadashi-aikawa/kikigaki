@@ -122,6 +122,10 @@ struct AIViewState {
     var avatarSources: [Int: String] = [:]
     /// 枠ごとのモデル・エフォート・末端ディレクトリ。会議開始時に固定した値だけを持つ
     var modelLabels: [Int: AIModelLabel] = [:]
+    /// アラートのパネルに残っている依頼。「あとで」で畳んだバッジの分も含む。バッジから開き直して確認できるため。
+    /// 会話欄の「未確認」は、パネルで確認できる間だけ金にする。
+    /// 再起動で回収した会議のアラートはパネルに出ないので、確認できない注意として残さない
+    var alertsInPanel: Set<UUID> = []
     func avatarSource(for requestID: UUID) -> String? {
         guard let request = conversation?.questions.first(where: { $0.request.id == requestID })?.request else { return nil }
         return avatarSources[slot(of: request)]

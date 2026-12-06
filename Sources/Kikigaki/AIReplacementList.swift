@@ -14,10 +14,8 @@ final class AIReplacementListView: NSView {
     var onSelect: ((AIReplacementSuggestion) -> Void)? {
         didSet { lines.forEach { $0.pair.jumpsToReply = onSelect != nil } }
     }
-    var headingText: String {
-        get { heading.stringValue }
-        set { heading.stringValue = newValue }
-    }
+    /// 検証用
+    var headingTitle: String { heading.title }
     /// 見出しを一覧の中に出すか。フッターの一覧は見出しをスクロールの外へ固定するので出さない
     var showsHeading = true {
         didSet { heading.isHidden = !showsHeading; needsLayout = true }
@@ -25,7 +23,8 @@ final class AIReplacementListView: NSView {
     private(set) var suggestions: [AIReplacementSuggestion] = []
     private var editable = false
     private var textScale: CGFloat = 1
-    private let heading = Washi.label("辞書の提案", size: 12, color: Washi.muted)
+    /// アイコンはフッターの「要判断」と同じ形にし、2か所が同じものだと分かるようにする
+    private let heading = AIAttachmentHeading(symbol: "character.book.closed", title: "辞書の提案")
     private var lines: [Line] = []
     /// 件と件の間の罫の位置
     private var rules: [CGFloat] = []
@@ -45,6 +44,10 @@ final class AIReplacementListView: NSView {
     init() {
         super.init(frame: .zero)
         addSubview(heading)
+        // 提案の行は語だけを読むので、見出しは別の要素として読ませ、何の一覧かを分かるようにする
+        heading.setAccessibilityElement(true)
+        heading.setAccessibilityRole(.staticText)
+        heading.setAccessibilityLabel(heading.title)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -105,7 +108,7 @@ final class AIReplacementListView: NSView {
     func setTextScale(_ scale: CGFloat) {
         guard textScale != scale else { return }
         textScale = scale
-        heading.font = .systemFont(ofSize: 12 * scale)
+        heading.textScale = scale
         lines.forEach(applyScale)
         needsLayout = true
     }
@@ -165,7 +168,7 @@ final class AIReplacementListView: NSView {
 
     override func layout() {
         super.layout()
-        heading.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 18 * textScale)
+        heading.frame = NSRect(x: 0, y: 0, width: bounds.width, height: AIAttachmentHeading.height * textScale)
         let width = bounds.width
         let capsuleScale = capsuleScale(width: width)
         var y = headingHeight

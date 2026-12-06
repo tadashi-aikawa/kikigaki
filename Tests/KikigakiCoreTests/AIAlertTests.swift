@@ -103,7 +103,34 @@ import Testing
         #expect(restored.questions.allSatisfy { $0.alert == nil })
     }
 
-    @Test func 会話欄の注記は40文字で切る() throws {
+    @Test func 返事の行はアラートを注記に混ぜず付随物として持つ() throws {
+        var (state, value) = try sent()
+        try state.update(value.id) { try $0.submitted() }
+        try state.receive(AIAlertEvent(request: value, body: "16時までに\n見積もりの件", recordedAt: now), at: now)
+        try state.receive(AIReceiveEvent(request: value, kind: .answered, recordedAt: now, body: "了解です。"),
+                          at: now.addingTimeInterval(5))
+        let items = AITimeline.items(conversation: state, utterances: [], timeline: .init(startedAt: now))
+        let reply = try #require(items.first { !$0.isSend })
+        #expect(reply.alert?.event.body == "16時までに\n見積もりの件")
+        #expect(!reply.notes.contains { $0.contains("アラート") })
+        #expect(try #require(reply.alert).status(timeZone: tokyo) == "未確認")
+        #expect(items.first { $0.isSend }?.alert == nil)
+        try state.acknowledgeAlert(value.id, at: Date(timeIntervalSince1970: 1060))
+        #expect(try #require(state.questions[0].alert).status(timeZone: tokyo) == "確認 09:17:40")
+    }
+
+    @Test func 返事の行が無い依頼のアラートは送信の行の注記に出す() throws {
+        var (state, value) = try sent()
+        // 送信を始めたまま受領が届いていない依頼は送達不明で、返事の行を作らない。
+        try state.receive(AIAlertEvent(request: value, body: "見積もりの件", recordedAt: now), at: now)
+        #expect(state.questions[0].state == .deliveryUnknown)
+        let items = AITimeline.items(conversation: state, utterances: [], timeline: .init(startedAt: now))
+        #expect(items.count == 1)
+        let send = try #require(items.first)
+        #expect(send.notes.contains("アラート「見積もりの件」未確認") && send.alert == nil)
+    }
+
+    @Test func 送信の行の注記は40文字で切る() throws {
         var (state, value) = try sent()
         let long = String(repeating: "見", count: 45)
         try state.receive(AIAlertEvent(request: value, body: long, recordedAt: now), at: now)

@@ -422,13 +422,19 @@ final class AIReplyRow: NSView, AITimelineRowView {
     /// この依頼でAIが返した置換辞書の提案。返事待ちでも、返事の前に届いた分を出す
     let replacements = AIReplacementListView()
     private var measuredReplacements: CGFloat = 0
+    /// この依頼のアラート。経緯の注記には混ぜず、本文の下の付随物として辞書の提案の上に出す
+    let alertLine = AIAlertLine()
+    private var measuredAlert: CGFloat = 0
+    /// 「返答する」「返答済みにする」の行の高さ。本文の問いへの操作なので、付随物より上に置く
+    private var measuredActions: CGFloat = 0
     /// 到着の点灯を終えて本文へ入れ替え、行が伸びたとき。利用者の操作ではないので末尾追従を保つ。
     var onArrivalEnd: (() -> Void)?
     private let avatar = AvatarView()
     private let nameLabel = Washi.label(size: 12, weight: .semibold)
     private let chip = AITagPill()
     private let timeLabel = Washi.label(color: Washi.muted)
-    /// 「[cpu] gpt-6-astra · high 　 [folder] minutes」。本文の下の1行なので名前行を押さない。
+    /// 「[cpu] gpt-6-astra · high 　 [folder] minutes」。行の末尾の1行なので名前行を押さない。
+    /// 付随物があればその下へ回し、本文の次に目に入るものを付随物にする。
     private let footer = AIModelFooter()
     private var model: AIModelLabel?
     private var measuredFooter: CGFloat = 0
@@ -480,7 +486,7 @@ final class AIReplyRow: NSView, AITimelineRowView {
         durationLabel.font = .monospacedDigitSystemFont(ofSize: 11 * scale, weight: .regular)
         confirmationMark.font = .systemFont(ofSize: 15 * scale)
         failureLabel.font = .systemFont(ofSize: 12 * scale, weight: .semibold)
-        notes.attributedStringValue = TranscriptTypography.withFont(notes.attributedStringValue, .systemFont(ofSize: 12 * scale))
+        notes.attributedStringValue = TranscriptTypography.withFont(notes.attributedStringValue, .systemFont(ofSize: 11 * scale))
         answerLabel.font = .systemFont(ofSize: 12 * scale)
         for action in [replyAction, resolveAction, cancelAction, retryAction] { action.font = .systemFont(ofSize: 12 * scale) }
         chip.textScale = scale; pill.textScale = scale
@@ -488,6 +494,7 @@ final class AIReplyRow: NSView, AITimelineRowView {
         markdownBody.setTextScale(scale)
         progressView.setTextScale(scale)
         replacements.setTextScale(scale)
+        alertLine.setTextScale(scale)
         measuredBody = 0
         needsLayout = true
     }
@@ -556,7 +563,7 @@ final class AIReplyRow: NSView, AITimelineRowView {
         quote.onToggle = { [weak self] in self?.onResize?() }
         for view in [avatar, nameLabel, chip, timeLabel, durationLabel, pill, quoteRule, quote, markdownBody,
                      progressView, footer, confirmationMark, notes, failureLabel, replyAction, cancelAction,
-                     retryAction, resolveAction, answerLabel, replacements] { addSubview(view) }
+                     retryAction, resolveAction, answerLabel, alertLine, replacements] { addSubview(view) }
         answerLabel.lineBreakMode = .byTruncatingTail
         answerLabel.isSelectable = true
         update(item, state: state)
@@ -601,12 +608,14 @@ final class AIReplyRow: NSView, AITimelineRowView {
             failureLabel.toolTip = ([failureLabel.stringValue, returned ? item.body : nil].compactMap { $0 }).joined(separator: "\n")
         }
         // 注記はCoreが作る。返事待ちの接続状態は進行文へ一本化する。
+        // 注記はこの返事がどう届いたかの経緯なので、モデル表記と同じ11ptで、その下へ置く。
         let text = item.notes.joined(separator: " · ")
         if notes.stringValue != text {
             notes.attributedStringValue = NSAttributedString(string: text, attributes: [
-                .font: NSFont.systemFont(ofSize: 12 * textScale), .foregroundColor: Washi.muted
+                .font: NSFont.systemFont(ofSize: 11 * textScale), .foregroundColor: Washi.muted
             ])
         }
+        alertLine.update(item.alert, inPanel: state.alertsInPanel.contains(item.requestID))
         // 決定は会議の記録だけが持つ。読み取り専用の会議では状態だけを出す
         replacements.update(state.conversation?.replacementSuggestions.filter { $0.event.requestID == item.requestID } ?? [],
                             editable: !state.readOnly)
@@ -642,6 +651,8 @@ final class AIReplyRow: NSView, AITimelineRowView {
         answerLabel.isHidden = failure || answerLabel.stringValue.isEmpty
         // 失敗の行にも出す。提案は会議に当たっているので、却下できる場所を消さない
         replacements.isHidden = replacements.isEmpty
+        // 失敗の行でもバーの下へ出す。バーの1行へ連ねると、経緯の注記と見分けられない
+        alertLine.isHidden = alertLine.isEmpty
         cancelAction.isHidden = failure || !isWaiting || state.readOnly || isShowingArrival
         // 幅で落とした塊に関係なく、読み上げには全部入りの表記を渡す。
         let spoken = model.map { "、" + $0.text } ?? ""
@@ -658,25 +669,47 @@ final class AIReplyRow: NSView, AITimelineRowView {
         return markdownBody.height(for: width)
     }
 
+    /// 付随物があるか。あれば本文との間とモデル表記との間を空け、付随物を1つの塊に見せる
+    private var hasAttachments: Bool { measuredAlert > 0 || measuredReplacements > 0 }
+    /// アラートと辞書の提案の間
+    private var attachmentGap: CGFloat { measuredAlert > 0 && measuredReplacements > 0 ? 8 * textScale : 0 }
+    /// 付随物の塊の前後の余白
+    private var attachmentMargin: CGFloat { hasAttachments ? 10 * textScale : 0 }
+
     func height(for width: CGFloat) -> CGFloat {
-        measuredReplacements = replacements.isHidden ? 0 : replacements.height(for: bodyWidth(width)) + 6 * textScale
-        if isFailure {
-            guard isReturnedFailure else { return 34 * textScale + measuredReplacements }
-            measuredBody = measureMarkdown(bodyWidth(width))
-            return 34 * textScale + measuredBody + 8 + measuredReplacements
-        }
         let bodyWidth = bodyWidth(width)
+        measuredReplacements = replacements.isHidden ? 0 : replacements.height(for: bodyWidth)
+        measuredAlert = alertLine.isHidden ? 0 : alertLine.height(for: bodyWidth)
+        let attachments = measuredAlert + attachmentGap + measuredReplacements
+        if isFailure {
+            // 付随物はバーの下へ置き、下に6ptを空ける。
+            let tail = hasAttachments ? attachments + 6 * textScale : 0
+            guard isReturnedFailure else { return 34 * textScale + tail }
+            measuredBody = measureMarkdown(bodyWidth)
+            return 34 * textScale + measuredBody + 8 + tail
+        }
         measuredQuote = item.question.isEmpty ? 0 : quote.height(for: bodyWidth - 12) + 8
-        measuredBody = isWaiting ? 42 * textScale : measureMarkdown(bodyWidth)
-        measuredNotes = notes.isHidden ? 0 : AIRowMetrics.measure(notes, width: bodyWidth) + 6
+        // 返事待ちは進行表示の高さ。配置と同じ値にし、下に置く付随物やモデル表記が行の下端を食わないようにする
+        measuredBody = isWaiting ? 44 * textScale : measureMarkdown(bodyWidth)
+        // 経緯の注記はモデル表記のすぐ下。モデル表記が無ければ上を6pt空ける。
+        measuredNotes = notes.isHidden ? 0 : AIRowMetrics.measure(notes, width: bodyWidth) + (footer.isHidden ? 6 : 0)
         // 表記を出す行は1行ぶん高くなる。表記の行の有無は幅ではなくプロファイルで決まるので、
         // 幅を狭めても行の高さは動かない。
         measuredFooter = footer.isHidden ? 0 : AIModelFooter.height * textScale
         measuredAnswer = answerLabel.isHidden ? 0 : 22 * textScale
-        // 取消は進行文と同じ行の右端へ寄せる。バーの8ptとステージ名の14ptを確保する。
-        let actions = replyAction.isHidden ? 0.0 : (wrapsActions(for: width) ? 60 : 30) * textScale
-        return bodyTop(for: width) + measuredQuote + max(20 * textScale, measuredBody) + measuredAnswer + measuredFooter + measuredNotes
-            + measuredReplacements + actions + 9
+        measuredActions = replyAction.isHidden ? 0.0 : (wrapsActions(for: width) ? 60 : 30) * textScale
+        // 付随物が無い行では、モデル表記を本文・答え・操作の最後の行の下に置き、付随物の余白を足さない。
+        return bodyTop(for: width) + measuredQuote + max(20 * textScale, measuredBody) + measuredAnswer + measuredActions
+            + (hasAttachments ? attachmentMargin + attachments + attachmentMargin : 0) + measuredFooter + measuredNotes + 9
+    }
+
+    /// アラート、辞書の提案の順に、本文の幅で置く。置いた下端を返す
+    private func layoutAttachments(top: CGFloat) -> CGFloat {
+        let width = bodyWidth(bounds.width)
+        alertLine.frame = NSRect(x: bodyX, y: top, width: width, height: measuredAlert)
+        let replacementsTop = top + measuredAlert + attachmentGap
+        replacements.frame = NSRect(x: bodyX, y: replacementsTop, width: width, height: measuredReplacements)
+        return replacementsTop + measuredReplacements
     }
 
     override func layout() {
@@ -696,9 +729,7 @@ final class AIReplyRow: NSView, AITimelineRowView {
                 markdownBody.frame = NSRect(x: bodyX, y: 34 * textScale, width: bodyWidth(bounds.width),
                                             height: max(20, measuredBody))
             }
-            let top = 34 * textScale + (isReturnedFailure ? measuredBody + 8 : 0)
-            replacements.frame = NSRect(x: bodyX, y: top, width: bodyWidth(bounds.width),
-                                        height: max(0, measuredReplacements - 6 * textScale))
+            _ = layoutAttachments(top: 34 * textScale + (isReturnedFailure ? measuredBody + 8 : 0))
             return
         }
         avatar.frame = NSRect(x: 20, y: 8, width: 25 * textScale, height: 26 * textScale)
@@ -739,17 +770,20 @@ final class AIReplyRow: NSView, AITimelineRowView {
         let bodyBottom = isWaiting ? progressView.frame.maxY : markdownBody.frame.maxY
         answerLabel.frame = NSRect(x: bodyX, y: bodyBottom + 4 * textScale, width: bodyWidth, height: 18 * textScale)
         let contentBottom = bodyBottom + measuredAnswer
-        footer.frame = NSRect(x: bodyX, y: contentBottom, width: bodyWidth, height: AIModelFooter.height * textScale)
-        notes.frame = NSRect(x: bodyX, y: contentBottom + measuredFooter + 6,
-                             width: bodyWidth, height: max(0, measuredNotes - 6))
-        replacements.frame = NSRect(x: bodyX, y: contentBottom + measuredFooter + measuredNotes + 6 * textScale,
-                                    width: bodyWidth, height: max(0, measuredReplacements - 6 * textScale))
+        // 本文 → 答え → 操作 → 付随物 → モデル表記 → 経緯の注記。本文の次に目に入るのを付随物にする。
+        let attachmentsBottom = hasAttachments
+            ? layoutAttachments(top: contentBottom + measuredActions + attachmentMargin) + attachmentMargin
+            : contentBottom + measuredActions
+        footer.frame = NSRect(x: bodyX, y: attachmentsBottom, width: bodyWidth, height: AIModelFooter.height * textScale)
+        let notesGap: CGFloat = footer.isHidden ? 6 : 0
+        notes.frame = NSRect(x: bodyX, y: attachmentsBottom + measuredFooter + notesGap,
+                             width: bodyWidth, height: max(0, measuredNotes - notesGap))
         if !cancelAction.isHidden {
             let width = cancelAction.measuredWidth
             cancelAction.frame = NSRect(x: bounds.width - 20 - width, y: bodyY - 2, width: width, height: 24 * textScale)
         }
         if !replyAction.isHidden {
-            replyAction.frame = NSRect(x: bodyX, y: contentBottom + measuredFooter + measuredNotes + measuredReplacements + 4,
+            replyAction.frame = NSRect(x: bodyX, y: contentBottom + 4,
                                        width: replyAction.measuredWidth, height: 24 * textScale)
             resolveAction.frame = NSRect(x: wrapsActions(for: bounds.width) ? bodyX : replyAction.frame.maxX + 12 * textScale,
                                          y: wrapsActions(for: bounds.width) ? replyAction.frame.maxY + 4 * textScale : replyAction.frame.minY,
