@@ -5,6 +5,7 @@ import KikigakiCore
 /// 仕様は [AI参加者の設計](docs/ai-participant.md) の「アラート」
 ///
 /// - 会議をまたいでアプリに1つ。録音の停止や新しい会議では消さない
+/// - 未確認は全件をカードにして、新しい順に上から積む。高さが足りなければ積んだカードをスクロールさせる
 /// - KIKIGAKIを前面に出さず、キーボードのフォーカスも取らない。ボタンは最初のクリックで効かせる
 /// - 文字の倍率は掛けない。利用者ひとりへのアラートで、参加者がみんなで読むものではない
 @MainActor
@@ -22,19 +23,26 @@ final class AIAlertPanelController {
     var onAcknowledge: ((AIAlertQueue.Item) -> Bool)?
     /// 時刻の表記。テストで固定する
     var timeZone: TimeZone = .current
-    let card: AIAlertCardView
+    let stack = AIAlertStackView()
+    /// 出しているカード。新しい順で、先頭がいちばん上
+    var cards: [AIAlertCardView] { stack.cards }
+    private var cardsByRequest: [UUID: AIAlertCardView] = [:]
     let badge = AIAlertBadgeView()
+    /// カードで共有する。画像が届いたら出しているカードを描き直す
+    private let avatars: AvatarStore
 
     init(avatars: AvatarStore? = nil) {
-        card = AIAlertCardView(avatars: avatars ?? AvatarStore())
-        card.onLater = { [weak self] in self?.collapse() }
-        card.onAcknowledge = { [weak self] in self?.acknowledgeCurrent() }
+        self.avatars = avatars ?? AvatarStore()
+        self.avatars.onChange = { [weak self] in self?.cards.forEach { $0.refreshAvatar() } }
         badge.onClick = { [weak self] in self?.expand() }
     }
 
     func add(_ item: AIAlertQueue.Item, screen: NSScreen? = nil) {
         guard queue.add(item) else { return }
         self.screen = screen ?? Self.screenWithMouse()
+        // 新着を見せるのを、保存に失敗したカードへのスクロールより優先する。
+        stack.scrollsToTop = true
+        stack.revealing = nil
         render()
         let others = queue.items.count - 1
         NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
@@ -42,20 +50,22 @@ final class AIAlertPanelController {
             .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    func acknowledgeCurrent() {
-        guard case let .panel(item, _) = queue.display else { return }
+    /// カードの「確認した」。保存できたときだけそのカードを外す。
+    func acknowledge(_ requestID: UUID) {
+        guard !queue.collapsed, let item = queue.items.first(where: { $0.requestID == requestID }) else { return }
         guard onAcknowledge?(item) ?? true else {
-            failedRequestID = item.requestID
+            failedRequestIDs.insert(requestID)
+            stack.revealing = cardsByRequest[requestID]
             render()
             return
         }
-        failedRequestID = nil
-        _ = queue.acknowledgeCurrent()
+        failedRequestIDs.remove(requestID)
+        _ = queue.acknowledge(requestID)
         render()
     }
 
-    /// 確認を保存できなかったアラート。パネルにその旨を出す
-    private var failedRequestID: UUID?
+    /// 確認を保存できなかったアラート。そのカードにその旨を出す
+    private var failedRequestIDs = Set<UUID>()
 
     func collapse() { queue.collapse(); render() }
     func expand() { queue.expand(); render() }
@@ -76,15 +86,34 @@ final class AIAlertPanelController {
         case .hidden:
             panel.orderOut(nil)
             panel.contentView = nil
-        case let .panel(item, others):
-            card.show(item, others: others, timeZone: timeZone, failed: item.requestID == failedRequestID)
-            // 改行の多い本文でもボタンが使える領域の外へ出ないよう、高さを抑えて本文をスクロールさせる。
-            card.maxHeight = visibleFrame.height - Self.topMargin * 2
-            place(card, size: card.fittingSize(width: Self.width))
+            stack.set([])
+            cardsByRequest = [:]
+        case let .panel(items):
+            let limit = visibleFrame.height - Self.topMargin * 2
+            let shown = items.map { item in
+                let card = cardsByRequest[item.requestID] ?? makeCard(item.requestID)
+                card.show(item, timeZone: timeZone, failed: failedRequestIDs.contains(item.requestID))
+                // 改行の多い本文でもボタンが使える領域の外へ出ないよう、1枚の高さを抑えて本文をスクロールさせる。
+                card.maxHeight = limit
+                return card
+            }
+            let ids = Set(items.map(\.requestID))
+            cardsByRequest = cardsByRequest.filter { ids.contains($0.key) }
+            failedRequestIDs.formIntersection(ids)
+            stack.set(shown)
+            place(stack, size: stack.fittingSize(width: Self.width, maxHeight: limit))
         case let .badge(count):
             badge.count = count
             place(badge, size: badge.fittingSize)
         }
+    }
+
+    private func makeCard(_ requestID: UUID) -> AIAlertCardView {
+        let card = AIAlertCardView(avatars: avatars)
+        card.onLater = { [weak self] in self?.collapse() }
+        card.onAcknowledge = { [weak self] in self?.acknowledge(requestID) }
+        cardsByRequest[requestID] = card
+        return card
     }
 
     private var visibleFrame: NSRect {
@@ -149,11 +178,6 @@ final class AIAlertCardView: NSView {
         layer?.borderWidth = 1
         layer?.borderColor = Washi.rule.cgColor
         avatar.accent = Washi.ai
-        // 画像は読み込みを待たずに出し、届いたら差し替える。
-        self.avatars.onChange = { [weak self] in
-            guard let self else { return }
-            avatar.image = self.avatars.image(for: avatarSource)
-        }
         nameLabel.font = .systemFont(ofSize: 14, weight: .bold)
         nameLabel.textColor = Washi.ink
         nameLabel.lineBreakMode = .byTruncatingTail
@@ -187,14 +211,12 @@ final class AIAlertCardView: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func show(_ item: AIAlertQueue.Item, others: Int, timeZone: TimeZone, failed: Bool = false) {
+    func show(_ item: AIAlertQueue.Item, timeZone: TimeZone, failed: Bool = false) {
         avatar.initial = item.participantName.first.map(String.init) ?? "?"
         avatarSource = item.avatar
-        avatar.image = avatars.image(for: item.avatar)
-        avatar.needsDisplay = true
+        refreshAvatar()
         nameLabel.stringValue = item.participantName
-        let time = AIAlertRecord.time(item.receivedAt, timeZone: timeZone)
-        timeLabel.stringValue = others > 0 ? "\(time)  ほか\(others)件" : time
+        timeLabel.stringValue = AIAlertRecord.time(item.receivedAt, timeZone: timeZone)
         bodyLabel.stringValue = item.body
         // 同じ本文のアラートが続いても、次のアラートは先頭から読ませる。
         if shownRequestID != item.requestID {
@@ -207,6 +229,12 @@ final class AIAlertCardView: NSView {
     }
 
     private var shownRequestID: UUID?
+
+    /// 画像は読み込みを待たずに出し、届いたら差し替える。届くまでは頭文字。
+    func refreshAvatar() {
+        avatar.image = avatars.image(for: avatarSource)
+        avatar.needsDisplay = true
+    }
 
     /// パネル全体の高さの上限。超える分は本文をスクロールさせる
     var maxHeight: CGFloat = .greatestFiniteMagnitude
@@ -263,6 +291,87 @@ final class AIAlertCardView: NSView {
 /// 本文のスクロールの中身。上から並べる。
 final class AIAlertFlippedView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// 積んだカードのスクロール領域。VoiceOverの読む順を、読まれるたびに見た目の上からの順で組み立てる。
+/// 既定の読む順は一度読んだ順を覚えていて、新着の後も古いカードが先に残るため。
+/// スクロールバーなどカード以外の要素は、その時点の子要素からカードの後ろに元の順で足す。
+final class AIAlertStackScrollView: NSScrollView {
+    var cardsInOrder: () -> [AIAlertCardView] = { [] }
+    override func accessibilityChildrenInNavigationOrder() -> [any NSAccessibilityElementProtocol]? {
+        let others = (accessibilityChildren() ?? []).filter { !($0 is AIAlertCardView) }
+            .compactMap { $0 as? NSAccessibilityElementProtocol }
+        return cardsInOrder().map { $0 as NSAccessibilityElementProtocol } + others
+    }
+}
+
+/// 未確認のカードを、新しい順に上から間を空けて積む。
+/// 合計が高さの上限を超えたら、積んだカードをまとめてスクロールさせる。カードの間は透明で、パネルの影はカードごとに付く。
+final class AIAlertStackView: NSView {
+    static let gap: CGFloat = 8
+    private(set) var cards: [AIAlertCardView] = []
+    let scroll = AIAlertStackScrollView()
+    private let document = AIAlertFlippedView()
+    /// 新しいアラートが届いたら、次のレイアウトで先頭まで戻す。届いた時刻の順で先頭に入らなくても戻す
+    var scrollsToTop = false
+    /// 確認の保存に失敗したカード。失敗の表示でボタンが下がるので、次のレイアウトで見える位置までスクロールする
+    var revealing: AIAlertCardView?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        scroll.cardsInOrder = { [weak self] in self?.cards ?? [] }
+        scroll.documentView = document
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        addSubview(scroll)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func set(_ cards: [AIAlertCardView]) {
+        // 外したカードを除き、VoiceOverの読む順を見た目の上からの順にそろえる。
+        // スクロール領域の読む順は `AIAlertStackScrollView` が読まれるたびに組み立てる。
+        document.subviews = cards
+        document.setAccessibilityChildrenInNavigationOrder(cards)
+        self.cards = cards
+        needsLayout = true
+    }
+
+    /// 積んだ高さと上限の小さいほう。
+    func fittingSize(width: CGFloat, maxHeight: CGFloat) -> NSSize {
+        NSSize(width: width, height: min(contentHeight(width: width), maxHeight))
+    }
+
+    private func contentHeight(width: CGFloat) -> CGFloat {
+        cards.map { $0.fittingSize(width: width).height }.reduce(0, +) + Self.gap * CGFloat(max(0, cards.count - 1))
+    }
+
+    override func layout() {
+        super.layout()
+        scroll.frame = bounds
+        var y: CGFloat = 0
+        for card in cards {
+            let height = card.fittingSize(width: bounds.width).height
+            card.frame = NSRect(x: 0, y: y, width: bounds.width, height: height)
+            card.needsLayout = true
+            y += height + Self.gap
+        }
+        document.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, y - Self.gap))
+        if scrollsToTop {
+            scrollsToTop = false
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        if let card = revealing {
+            revealing = nil
+            if card.superview === document { document.scrollToVisible(card.frame) }
+        }
+    }
 }
 
 /// 「あとで」で畳んだバッジ「アラート N」。クリックでパネルへ戻す。

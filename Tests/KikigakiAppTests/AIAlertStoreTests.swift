@@ -35,8 +35,17 @@ extension AppKitTests {
         var markdown = try String(contentsOf: record.manifest.markdownURL, encoding: .utf8)
         #expect(markdown.contains("- アラート: 見積もりの件を佐藤さんへ返す\n- アラートの確認: 未確認"))
 
-        store.acknowledgeAlert(meetingID: record.manifest.meetingID, requestID: request.id)
+        // 別のアラートの確認を保存できなければ警告を出し、ほかの確認の成功では消さない。
+        let warning = "アラートの確認を保存できません"
+        let unsaved = UUID()
+        #expect(!store.acknowledgeAlert(meetingID: record.manifest.meetingID, requestID: unsaved))
+        #expect(store.warnings.contains(warning))
+        #expect(store.acknowledgeAlert(meetingID: record.manifest.meetingID, requestID: request.id))
         #expect(record.controller.conversation.unacknowledgedAlerts.isEmpty)
+        #expect(store.warnings.contains(warning))
+        // 保存できていない確認が無くなったら消す。
+        #expect(store.acknowledgeAlert(meetingID: UUID(), requestID: unsaved))
+        #expect(!store.warnings.contains(warning))
         markdown = try String(contentsOf: record.manifest.markdownURL, encoding: .utf8)
         #expect(markdown.contains("- アラートの確認: ") && !markdown.contains("- アラートの確認: 未確認"))
         let saved = try AIJSON.decode(AIConversation.self, from: AIFileStore(root: root).read(base + ["state.json"]))

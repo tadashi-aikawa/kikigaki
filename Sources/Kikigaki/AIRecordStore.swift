@@ -224,20 +224,34 @@ final class AIRecordStore {
     }
     /// パネルの「確認した」。会議の記録が無い・保存できないときは警告に残し、パネルからは外す。
     /// 保存できたか、保存先の会議がもう無いときにtrue。falseならパネルはアラートを出したままにする。
+    /// 警告は、確認を保存できていないアラートが1件も無くなったときに消す。
+    /// パネルは未確認を全件出すので、別のアラートの確認の成功で、残った失敗の警告を消さない。
     @discardableResult
     func acknowledgeAlert(meetingID: UUID, requestID: UUID) -> Bool {
-        guard let record = records[meetingID] else { return true }
         let warning = "アラートの確認を保存できません"
+        guard let record = records[meetingID] else {
+            unsavedAlertAcknowledgements.remove(requestID)
+            if unsavedAlertAcknowledgements.isEmpty, warnings.contains(warning) {
+                warnings.removeAll { $0 == warning }; onChange?()
+            }
+            return true
+        }
         do {
             try record.controller.acknowledgeAlert(requestID)
-            if warnings.contains(warning) { warnings.removeAll { $0 == warning }; onChange?() }
+            unsavedAlertAcknowledgements.remove(requestID)
+            if unsavedAlertAcknowledgements.isEmpty, warnings.contains(warning) {
+                warnings.removeAll { $0 == warning }; onChange?()
+            }
             return true
         } catch {
+            unsavedAlertAcknowledgements.insert(requestID)
             if !warnings.contains(warning) { warnings.append(warning) }
             onChange?()
             return false
         }
     }
+    /// 「確認した」を保存できなかったアラートの依頼
+    private var unsavedAlertAcknowledgements = Set<UUID>()
     private func changed(_ record: Record) {
         if record.savedConversation != record.controller.conversation {
             record.hasUnpersistedChanges = true

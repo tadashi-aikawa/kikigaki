@@ -152,19 +152,20 @@ public struct AIAlertQueue: Equatable, Sendable {
 
     public enum Display: Equatable, Sendable {
         case hidden
-        /// 最も古い未確認と、ほかの未確認の件数。
-        case panel(Item, others: Int)
+        /// 未確認の全件。新しい順で、先頭がいちばん上に出る。
+        case panel([Item])
         /// 「あとで」で畳んだバッジ。未確認の件数。
         case badge(count: Int)
     }
 
+    /// 未確認。届いた順に持つ。
     public private(set) var items: [Item] = []
     public private(set) var collapsed = false
     public init() {}
 
     public var display: Display {
-        guard let first = items.first else { return .hidden }
-        return collapsed ? .badge(count: items.count) : .panel(first, others: items.count - 1)
+        guard !items.isEmpty else { return .hidden }
+        return collapsed ? .badge(count: items.count) : .panel(items.reversed())
     }
 
     /// 届いた順に積む。新しいアラートは畳んでいてもパネルへ戻す。同じ依頼の2回目は何もしない。
@@ -177,12 +178,10 @@ public struct AIAlertQueue: Equatable, Sendable {
         return true
     }
 
-    /// 「確認した」。出している1件を外して返す。
-    public mutating func acknowledgeCurrent() -> Item? {
-        guard !collapsed, !items.isEmpty else { return nil }
-        let item = items.removeFirst()
-        if items.isEmpty { collapsed = false }
-        return item
+    /// 「確認した」。クリックした1件を外して返す。畳んでいる間と、もう無い依頼では何もしない。
+    public mutating func acknowledge(_ requestID: UUID) -> Item? {
+        guard !collapsed, let index = items.firstIndex(where: { $0.requestID == requestID }) else { return nil }
+        return items.remove(at: index)
     }
 
     /// 「あとで」。

@@ -117,21 +117,30 @@ import Testing
               receivedAt: Date(timeIntervalSince1970: seconds))
     }
 
-    @Test func 届いた順に最も古い1件を出しほかの件数を添える() {
+    @Test func 未確認を全件新しい順に出し確認したものだけを外す() {
         var queue = AIAlertQueue()
         #expect(queue.display == .hidden)
         let (a, b, c) = (item(10), item(20), item(15))
         queue.add(a); queue.add(b); queue.add(c)
         #expect(queue.items == [a, c, b])
-        #expect(queue.display == .panel(a, others: 2))
+        #expect(queue.display == .panel([b, c, a]))
         let again = queue.add(a)
         #expect(!again)
-        let acknowledged = queue.acknowledgeCurrent()
-        #expect(acknowledged == a)
-        #expect(queue.display == .panel(c, others: 1))
-        _ = queue.acknowledgeCurrent(); _ = queue.acknowledgeCurrent()
-        let empty = queue.acknowledgeCurrent()
-        #expect(queue.display == .hidden && empty == nil)
+        // 真ん中の1件だけを確認しても、ほかは並びを保って残る。
+        let acknowledged = queue.acknowledge(c.requestID)
+        #expect(acknowledged == c)
+        #expect(queue.display == .panel([b, a]))
+        let unknown = queue.acknowledge(UUID())
+        #expect(unknown == nil && queue.display == .panel([b, a]))
+        _ = queue.acknowledge(b.requestID); _ = queue.acknowledge(a.requestID)
+        #expect(queue.display == .hidden)
+    }
+
+    @Test func 同じ時刻に届いたものは後に積んだほうを上に出す() {
+        var queue = AIAlertQueue()
+        let (a, b) = (item(10), item(10))
+        queue.add(a); queue.add(b)
+        #expect(queue.display == .panel([b, a]))
     }
 
     @Test func アバターは送信元の枠から引き枠を省いた単一プロファイルは既定の枠で引く() throws {
@@ -160,14 +169,14 @@ import Testing
         queue.collapse()
         #expect(queue.display == .badge(count: 1))
         // 畳んでいる間の「確認した」は出しているものが無いので何もしない。
-        let none = queue.acknowledgeCurrent()
-        #expect(none == nil)
+        let none = queue.acknowledge(a.requestID)
+        #expect(none == nil && queue.display == .badge(count: 1))
         queue.add(b)
-        #expect(queue.display == .panel(a, others: 1))
+        #expect(queue.display == .panel([b, a]))
         queue.collapse()
         #expect(queue.display == .badge(count: 2))
         queue.expand()
-        #expect(queue.display == .panel(a, others: 1))
+        #expect(queue.display == .panel([b, a]))
     }
 
     @Test func 音は書かなければ鳴らし明示のfalseで止める() {

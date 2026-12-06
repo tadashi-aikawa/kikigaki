@@ -178,7 +178,7 @@ KIKIGAKI_DEBUG_DIARIZATION=on KIKIGAKI_DEBUG_REPLAY_REALTIME=1 \
         - PNGは描画キャッシュの中間物とし、確認用に非可逆WebPへ変換する
     - `KIKIGAKI_UI_CAPTURE`: `ScreenIndicatorOverlayTests`。撮っている画面の印の、バッジと3通りの知らせを撮る。画面の上の位置は撮らない
         - 理由: テストの実行では、パネルは実際の画面に出ない。位置は枠の値で確かめる
-    - `KIKIGAKI_UI_CAPTURE`: `AIAlertPanelTests`。AIのアラートのパネルを、1件・2件・長い本文・確認の保存の失敗と、畳んだバッジで撮る。画面の上の位置は撮らない
+    - `KIKIGAKI_UI_CAPTURE`: `AIAlertPanelTests`。AIのアラートのパネルを、1件・3件を積んだ形・長い本文・確認の保存の失敗と、畳んだバッジで撮る。画面の上の位置は撮らない
         - `KIKIGAKI_DEBUG_AI_AVATAR=<ローカルパスまたは画像URL>` を一緒に付けると、その画像のアバターの1件も撮る
     - `KIKIGAKI_TYPED_CAPTURE`: `TypedImageTests` ・ `TypedEntryTests`
     - `KIKIGAKI_MINUTES_CAPTURE`: `MinutesUpdateTests` ・ `MinutesPreviewTests` ・ `MinutesWebTests`。`KIKIGAKI_MINUTES_SAMPLE` を添えると `MinutesWebTests` が指定の議事録を撮る
