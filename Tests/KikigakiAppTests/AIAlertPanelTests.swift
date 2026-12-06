@@ -28,6 +28,12 @@ import KikigakiCore
         #expect(controller.panel.isVisible && controller.panel.contentView === controller.card)
         #expect(controller.card.bodyLabel.stringValue == first.body)
         #expect(controller.card.timeLabel.stringValue == "09:55:00  ほか1件")
+        // 見出しは名前と時刻だけ。種類の語は置かない。カードの直下の文字はアバター・名前・時刻・保存の失敗の4つ
+        let card = controller.card
+        let fields = card.subviews.compactMap { $0 as? NSTextField }
+        let expected = [card.avatar, card.nameLabel, card.timeLabel, card.failureLabel]
+        #expect(fields.count == expected.count && fields.allSatisfy { field in expected.contains { $0 === field } })
+        #expect(card.nameLabel.stringValue == "迅雷")
         #expect(controller.panel.frame.width == AIAlertPanelController.width)
         controller.card.acknowledgeButton.onClick?()
         #expect(acknowledged == [first])
@@ -36,13 +42,13 @@ import KikigakiCore
         #expect(acknowledged == [first, second] && !controller.panel.isVisible)
     }
 
-    @Test func あとでで件数のバッジへ畳みクリックと新しい知らせでパネルへ戻す() {
+    @Test func あとでで件数のバッジへ畳みクリックと新しいアラートでパネルへ戻す() {
         let controller = AIAlertPanelController()
         defer { controller.panel.orderOut(nil) }
         controller.add(item(10), screen: NSScreen.screens.first)
         controller.card.laterButton.onClick?()
         #expect(controller.panel.isVisible && controller.panel.contentView === controller.badge)
-        #expect(controller.badge.text == "知らせ 1" && controller.panel.frame.height == AIAlertPanelController.badgeHeight)
+        #expect(controller.badge.text == "アラート 1" && controller.panel.frame.height == AIAlertPanelController.badgeHeight)
         controller.badge.onClick?()
         #expect(controller.panel.contentView === controller.card)
         controller.card.laterButton.onClick?()
@@ -103,7 +109,7 @@ import KikigakiCore
         try shoot("badge")
     }
 
-    @Test func 確認を保存できなければ同じ知らせを出したまま失敗を示す() {
+    @Test func 確認を保存できなければ同じアラートを出したまま失敗を示す() {
         let controller = AIAlertPanelController()
         defer { controller.panel.orderOut(nil) }
         var succeeds = false

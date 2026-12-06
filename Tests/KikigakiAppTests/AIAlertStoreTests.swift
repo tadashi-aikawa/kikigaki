@@ -6,7 +6,7 @@ import KikigakiAIIO
 
 extension AppKitTests {
 @Suite @MainActor struct AIAlertStoreTests {
-    @Test func 停止後に届いた知らせを渡し確認した時刻をMarkdownへ残す() async throws {
+    @Test func 停止後に届いたアラートを渡し確認した時刻をMarkdownへ残す() async throws {
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let registry = try testDirectory(); defer { try? FileManager.default.removeItem(at: registry) }
         let fake = FakeHerdr(), config = ResolvedAIConfig(config: AIConfig(), home: root)
@@ -33,17 +33,17 @@ extension AppKitTests {
         #expect(received.first?.0 == record.manifest.meetingID && received.first?.1.event.sameContent(as: event) == true
             && received.first?.2.id == request.id)
         var markdown = try String(contentsOf: record.manifest.markdownURL, encoding: .utf8)
-        #expect(markdown.contains("- 知らせ: 見積もりの件を佐藤さんへ返す\n- 知らせの確認: 未確認"))
+        #expect(markdown.contains("- アラート: 見積もりの件を佐藤さんへ返す\n- アラートの確認: 未確認"))
 
         store.acknowledgeAlert(meetingID: record.manifest.meetingID, requestID: request.id)
         #expect(record.controller.conversation.unacknowledgedAlerts.isEmpty)
         markdown = try String(contentsOf: record.manifest.markdownURL, encoding: .utf8)
-        #expect(markdown.contains("- 知らせの確認: ") && !markdown.contains("- 知らせの確認: 未確認"))
+        #expect(markdown.contains("- アラートの確認: ") && !markdown.contains("- アラートの確認: 未確認"))
         let saved = try AIJSON.decode(AIConversation.self, from: AIFileStore(root: root).read(base + ["state.json"]))
         #expect(saved.questions.first?.alert?.acknowledgedAt != nil)
     }
 
-    @Test func 返事と同じ走査で拾った知らせは返事より先に取り込む() async throws {
+    @Test func 返事と同じ走査で拾ったアラートは返事より先に取り込む() async throws {
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let registry = try testDirectory(); defer { try? FileManager.default.removeItem(at: registry) }
         let fake = FakeHerdr(), config = ResolvedAIConfig(config: AIConfig(), home: root)
@@ -62,7 +62,7 @@ extension AppKitTests {
         try AIFileStore(root: root).write(AIJSON.encode(alert), to: base + ["inbox", alert.filename], replacing: false)
         let result = try AIReceiveEvent(request: request, kind: .answered, recordedAt: Date(), body: "返事")
         try AIFileStore(root: root).write(AIJSON.encode(result), to: base + ["inbox", result.filename], replacing: false)
-        // 返事を取り込んだ時点で、知らせがもう記録に入っていること。
+        // 返事を取り込んだ時点で、アラートがもう記録に入っていること。
         store.onNewAlert = { _, _, _ in }
         let original = record.controller.onResult
         defer { record.controller.onResult = original }
@@ -74,10 +74,10 @@ extension AppKitTests {
         record.controller.scan()
         #expect(alertAtResult == [true])
         let markdown = try String(contentsOf: record.manifest.markdownURL, encoding: .utf8)
-        #expect(markdown.contains("- 知らせ: 見積もりの件"))
+        #expect(markdown.contains("- アラート: 見積もりの件"))
     }
 
-    @Test func 壊れた知らせは取り込まず受信箱の警告にする() async throws {
+    @Test func 壊れたアラートは取り込まず受信箱の警告にする() async throws {
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let registry = try testDirectory(); defer { try? FileManager.default.removeItem(at: registry) }
         let fake = FakeHerdr(), config = ResolvedAIConfig(config: AIConfig(), home: root)

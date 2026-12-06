@@ -141,7 +141,7 @@ public struct AIQuestion: Codable, Equatable, Sendable {
     public private(set) var resultOrder: Int?
     public private(set) var answeredByRequestID: UUID?
     public private(set) var resolution: AIQuestionResolution?
-    /// AIが `alert` で返した見逃せない知らせ。1 requestに1件。変更は `AIAlert.swift` の操作だけで行う
+    /// AIが `alert` で返したアラート。1 requestに1件。変更は `AIAlert.swift` の操作だけで行う
     public internal(set) var alert: AIAlertRecord?
     var savedAppendices: [AIAppendix]?
     public var contextReceived: Bool { acceptance != nil || result?.contextReceived == true }

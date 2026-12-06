@@ -12,7 +12,7 @@ import KikigakiAIIO
         return try AIInbox.decodeAlert(f.files.read(f.base + ["inbox", name], limit: AILimits.eventBytes), filename: name, for: f.request)
     }
 
-    @Test func stdinの本文を知らせとして保存し同じ本文の再実行は最初の結果を返す() throws {
+    @Test func stdinの本文をアラートとして保存し同じ本文の再実行は最初の結果を返す() throws {
         let f = try Fixture(), command = try ReturnCommand(f.args("alert"))
         let first = try command.execute(input: { Data("16時までに見積もりの件\n".utf8) }, environment: [:],
                                         now: Date(timeIntervalSince1970: 100))
@@ -49,7 +49,7 @@ import KikigakiAIIO
         #expect(try read(f).body == "1行目\n2行目")
     }
 
-    @Test func replyの後は拒否し先に保存した知らせの再実行だけは最初の結果を返す() throws {
+    @Test func replyの後は拒否し先に保存したアラートの再実行だけは最初の結果を返す() throws {
         let f = try Fixture(), alert = try ReturnCommand(f.args("alert"))
         let first = try alert.execute(input: { Data("見積もりの件".utf8) }, environment: [:])
         _ = try ReturnCommand(f.args("reply", ["--kind", "answered"])).execute(input: { Data("返事".utf8) }, environment: [:])
@@ -59,7 +59,7 @@ import KikigakiAIIO
         let late = try Fixture()
         _ = try ReturnCommand(late.args("reply", ["--kind", "answered"])).execute(input: { Data("返事".utf8) }, environment: [:])
         #expect(throws: AlertCommandError.afterReply) {
-            try ReturnCommand(late.args("alert")).execute(input: { Data("遅れた知らせ".utf8) }, environment: [:])
+            try ReturnCommand(late.args("alert")).execute(input: { Data("遅れたアラート".utf8) }, environment: [:])
         }
     }
 }

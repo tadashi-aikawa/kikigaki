@@ -62,7 +62,7 @@ final class AIConversationController {
     var beforeMinutesScanForReplay: (() -> Void)?
     /// 新しく取り込んだ返事。知らせるかは返答元のプロファイルの設定で決める
     var onResult: ((AIReplyNotice) -> Void)?
-    /// 新しく取り込んだ見逃せない知らせ。保存に成功したものだけを渡す
+    /// 新しく取り込んだアラート。保存に成功したものだけを渡す
     var onAlert: ((AIAlertRecord, AIRequest) -> Void)?
     private var channels: [Int: Channel] = [:]
     private var profiles: [Int: ResolvedAIConfig] = [:]
@@ -685,10 +685,10 @@ final class AIConversationController {
                 catch { invalidInboxFiles.append(name); scanWarning = "受信箱のイベントを検証できません" }
             }
         }
-        // 返事を読んだ後、返事の取り込みより先に知らせを取り込む。CLIは知らせをreplyより前に保存するので、
-        // 読めた返事より前の知らせは必ずここで拾える。返事の保存で会議が回収の登録簿から外れても取りこぼさない。
-        // 知らせの取り込みを保存できなかった依頼の返事は、この走査では取り込まない。返事だけ保存すると会議が回収の登録簿から外れ、
-        // 終了すると知らせを再起動で拾えなくなる。次の走査で両方を取り込み直す。受領は返事待ちを解かないので止めない。
+        // 返事を読んだ後、返事の取り込みより先にアラートを取り込む。CLIはアラートをreplyより前に保存するので、
+        // 読めた返事より前のアラートは必ずここで拾える。返事の保存で会議が回収の登録簿から外れても取りこぼさない。
+        // アラートの取り込みを保存できなかった依頼の返事は、この走査では取り込まない。返事だけ保存すると会議が回収の登録簿から外れ、
+        // 終了するとアラートを再起動で拾えなくなる。次の走査で両方を取り込み直す。受領は返事待ちを解かないので止めない。
         let held = scanAlerts()
         events.removeAll { $0.kind != .accept && held.contains($0.requestID) }
         events.sort { $0.recordedAt == $1.recordedAt ? $0.eventID < $1.eventID : $0.recordedAt < $1.recordedAt }
@@ -772,9 +772,9 @@ final class AIConversationController {
         }
     }
 
-    /// 見逃せない知らせを取り込む。1 requestに1件なので、取り込み済みの依頼は読まない。
+    /// アラートを取り込む。1 requestに1件なので、取り込み済みの依頼は読まない。
     /// 返事の取り込みを待たせる依頼を返す。取り込みを保存できなかった依頼だけ。
-    /// 読めない・検証できない知らせは壊れた受信箱ファイルとして扱い、返事は止めない。
+    /// 読めない・検証できないアラートは壊れた受信箱ファイルとして扱い、返事は止めない。
     /// 受信箱の読み取りエラーはサイズ・種別・権限の検証で、再走査しても直らないため。
     private func scanAlerts() -> Set<UUID> {
         var next = conversation
@@ -787,13 +787,13 @@ final class AIConversationController {
                 let event = try AIInbox.decodeAlert(bytes, filename: name, for: q.request)
                 if try next.receive(event, at: now) { received.append(q.request.id) }
             } catch AIFileError.missing { continue }
-            catch { invalidInboxFiles.append(name); scanWarning = "知らせのイベントを検証できません" }
+            catch { invalidInboxFiles.append(name); scanWarning = "アラートのイベントを検証できません" }
         }
         guard !received.isEmpty else { return [] }
         do {
             try commit(next)
             onChange?()
-            // 同じ走査で拾った知らせは受け取った時刻がそろうので、AIが保存した順に渡す。
+            // 同じ走査で拾ったアラートは受け取った時刻がそろうので、AIが保存した順に渡す。
             var alerts: [(alert: AIAlertRecord, request: AIRequest)] = []
             for q in conversation.questions where received.contains(q.request.id) {
                 if let alert = q.alert { alerts.append((alert, q.request)) }
@@ -804,10 +804,10 @@ final class AIConversationController {
             }
             for (alert, request) in alerts { onAlert?(alert, request) }
             return []
-        } catch { scanWarning = "知らせの取り込み状態を保存できません"; return Set(received) }
+        } catch { scanWarning = "アラートの取り込み状態を保存できません"; return Set(received) }
     }
 
-    /// 人が「確認した」をクリックした知らせを確認済みにする。停止後の会議でも記録とMarkdownへ残す。
+    /// 人が「確認した」をクリックしたアラートを確認済みにする。停止後の会議でも記録とMarkdownへ残す。
     func acknowledgeAlert(_ requestID: UUID, at date: Date = Date()) throws {
         guard !discarded else { return }
         var next = conversation

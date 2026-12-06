@@ -73,8 +73,8 @@ import Testing
     @Test func 確認は最初の時刻を保ち復元とMarkdownと注記へ残す() throws {
         var (state, value) = try sent()
         try state.receive(AIAlertEvent(request: value, body: "16時までに\n見積もりの件", recordedAt: now), at: now)
-        #expect(AIMarkdown.section(state, timeZone: tokyo).contains("- 知らせ: 16時までに 見積もりの件\n- 知らせの確認: 未確認"))
-        #expect(try #require(state.questions[0].alert).note(timeZone: tokyo) == "知らせ「16時までに 見積もりの件」未確認")
+        #expect(AIMarkdown.section(state, timeZone: tokyo).contains("- アラート: 16時までに 見積もりの件\n- アラートの確認: 未確認"))
+        #expect(try #require(state.questions[0].alert).note(timeZone: tokyo) == "アラート「16時までに 見積もりの件」未確認")
         let acknowledged = Date(timeIntervalSince1970: 1060)
         #expect(try state.acknowledgeAlert(value.id, at: acknowledged))
         #expect(!(try state.acknowledgeAlert(value.id, at: acknowledged.addingTimeInterval(30))))
@@ -82,16 +82,16 @@ import Testing
         let restored = try AIJSON.decode(AIConversation.self, from: AIJSON.encode(state))
         #expect(restored == state)
         let markdown = AIMarkdown.section(restored, timeZone: tokyo)
-        #expect(markdown.contains("- 知らせの確認: 1970-01-01 09:17:40 +0900"))
-        #expect(try #require(restored.questions[0].alert).note(timeZone: tokyo) == "知らせ「16時までに 見積もりの件」確認 09:17:40")
+        #expect(markdown.contains("- アラートの確認: 1970-01-01 09:17:40 +0900"))
+        #expect(try #require(restored.questions[0].alert).note(timeZone: tokyo) == "アラート「16時までに 見積もりの件」確認 09:17:40")
     }
 
-    @Test func 知らせの無い依頼の確認は拒否する() throws {
+    @Test func アラートの無い依頼の確認は拒否する() throws {
         var (state, value) = try sent()
         #expect(throws: AIError.invalidTransition) { try state.acknowledgeAlert(value.id, at: now) }
     }
 
-    @Test func 旧保存物は知らせ無しで読める() throws {
+    @Test func 旧保存物はアラート無しで読める() throws {
         let (state, _) = try sent()
         var object = try #require(JSONSerialization.jsonObject(with: AIJSON.encode(state)) as? [String: Any])
         var questions = try #require(object["questions"] as? [[String: Any]])
@@ -105,13 +105,13 @@ import Testing
         var (state, value) = try sent()
         let long = String(repeating: "見", count: 45)
         try state.receive(AIAlertEvent(request: value, body: long, recordedAt: now), at: now)
-        #expect(try #require(state.questions[0].alert).note() == "知らせ「\(String(repeating: "見", count: 40))…」未確認")
+        #expect(try #require(state.questions[0].alert).note() == "アラート「\(String(repeating: "見", count: 40))…」未確認")
     }
 
     // MARK: - パネルの並び
 
     private func item(_ seconds: TimeInterval, _ name: String = "迅雷") -> AIAlertQueue.Item {
-        .init(meetingID: UUID(), requestID: UUID(), participantName: name, body: "知らせ\(Int(seconds))",
+        .init(meetingID: UUID(), requestID: UUID(), participantName: name, body: "アラート\(Int(seconds))",
               receivedAt: Date(timeIntervalSince1970: seconds))
     }
 
@@ -132,7 +132,7 @@ import Testing
         #expect(queue.display == .hidden && empty == nil)
     }
 
-    @Test func あとでで畳み新しい知らせとクリックでパネルへ戻す() {
+    @Test func あとでで畳み新しいアラートとクリックでパネルへ戻す() {
         var queue = AIAlertQueue()
         queue.collapse()
         #expect(queue.display == .hidden)

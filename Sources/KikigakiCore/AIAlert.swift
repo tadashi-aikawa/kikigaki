@@ -1,7 +1,7 @@
 import Foundation
 
-/// AIが見逃させたくない短い知らせ。返事とは独立した1 request・1件のイベント。
-/// 仕様は [AI参加者の設計](docs/ai-participant.md) の「見逃せない知らせ」
+/// AIが見逃させたくない短いアラート。返事とは独立した1 request・1件のイベント。
+/// 仕様は [AI参加者の設計](docs/ai-participant.md) の「アラート」
 public struct AIAlertEvent: Codable, Equatable, Sendable {
     /// パネルに収まる長さ。日本語でおよそ170文字。
     public static let bodyBytes = 512
@@ -65,7 +65,7 @@ public struct AIAlertEvent: Codable, Equatable, Sendable {
     }
 }
 
-/// 取り込んだ知らせと、人が確認した時刻。確認はAIへ送らず、会議の記録にだけ残す。
+/// 取り込んだアラートと、人が確認した時刻。確認はAIへ送らず、会議の記録にだけ残す。
 public struct AIAlertRecord: Codable, Equatable, Sendable {
     public let event: AIAlertEvent
     public let receivedAt: Date
@@ -81,7 +81,7 @@ public struct AIAlertRecord: Codable, Equatable, Sendable {
         let line = event.oneLine
         let excerpt = line.count > 40 ? String(line.prefix(40)) + "…" : line
         let state = acknowledgedAt.map { "確認 " + Self.time($0, timeZone: timeZone) } ?? "未確認"
-        return "知らせ「\(excerpt)」\(state)"
+        return "アラート「\(excerpt)」\(state)"
     }
 
     public static func time(_ date: Date, timeZone: TimeZone) -> String {
@@ -99,7 +99,7 @@ public struct AIAlertRecord: Codable, Equatable, Sendable {
 }
 
 extension AIQuestion {
-    /// 同じ知らせの再走査は何もしない。違う本文は先の知らせを保ったまま競合にする。
+    /// 同じアラートの再走査は何もしない。違う本文は先のアラートを保ったまま競合にする。
     mutating func receiveAlert(_ event: AIAlertEvent, at date: Date) throws -> Bool {
         try event.validate(for: request)
         guard sendAttemptedAt != nil else { throw AIError.invalidTransition }
@@ -120,7 +120,7 @@ extension AIQuestion {
     }
 }
 
-/// パネルに並べる未確認の知らせ。会議をまたいでアプリに1つ持つ。
+/// パネルに並べる未確認のアラート。会議をまたいでアプリに1つ持つ。
 /// 仕様は [AI参加者の設計](docs/ai-participant.md) の「パネル」
 public struct AIAlertQueue: Equatable, Sendable {
     public struct Item: Equatable, Sendable {
@@ -156,7 +156,7 @@ public struct AIAlertQueue: Equatable, Sendable {
         return collapsed ? .badge(count: items.count) : .panel(first, others: items.count - 1)
     }
 
-    /// 届いた順に積む。新しい知らせは畳んでいてもパネルへ戻す。同じ依頼の2回目は何もしない。
+    /// 届いた順に積む。新しいアラートは畳んでいてもパネルへ戻す。同じ依頼の2回目は何もしない。
     @discardableResult
     public mutating func add(_ item: Item) -> Bool {
         guard !items.contains(where: { $0.requestID == item.requestID }) else { return false }
@@ -182,7 +182,7 @@ public struct AIAlertQueue: Equatable, Sendable {
 }
 
 extension AIConversation {
-    /// 未確認の知らせを届いた順に返す。
+    /// 未確認のアラートを届いた順に返す。
     public var unacknowledgedAlerts: [AIAlertRecord] {
         questions.compactMap(\.alert).filter { !$0.isAcknowledged }
             .sorted { $0.receivedAt == $1.receivedAt ? $0.event.eventID < $1.event.eventID : $0.receivedAt < $1.receivedAt }

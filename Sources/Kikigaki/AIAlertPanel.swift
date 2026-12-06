@@ -1,12 +1,12 @@
 import AppKit
 import KikigakiCore
 
-/// AIの見逃せない知らせを、マウスのあるディスプレイの上端の中央へ最前面で出すパネル。
-/// 仕様は [AI参加者の設計](docs/ai-participant.md) の「見逃せない知らせ」
+/// AIのアラートを、マウスのあるディスプレイの上端の中央へ最前面で出すパネル。
+/// 仕様は [AI参加者の設計](docs/ai-participant.md) の「アラート」
 ///
 /// - 会議をまたいでアプリに1つ。録音の停止や新しい会議では消さない
 /// - KIKIGAKIを前面に出さず、キーボードのフォーカスも取らない。ボタンは最初のクリックで効かせる
-/// - 文字の倍率は掛けない。利用者ひとりへの知らせで、参加者がみんなで読むものではない
+/// - 文字の倍率は掛けない。利用者ひとりへのアラートで、参加者がみんなで読むものではない
 @MainActor
 final class AIAlertPanelController {
     static let width: CGFloat = 380
@@ -17,8 +17,8 @@ final class AIAlertPanelController {
     let panel = AIAlertWindow()
     /// 出しているディスプレイ。届いた時点でマウスのある画面に決め、確認・畳むでは動かさない
     private var screen: NSScreen?
-    /// 「確認した」の知らせを会議の記録へ渡す。保存できたときだけtrueを返し、パネルから外す。
-    /// 保存できなければ同じ知らせを出したままにして、もう一度確認できるようにする。
+    /// 「確認した」のアラートを会議の記録へ渡す。保存できたときだけtrueを返し、パネルから外す。
+    /// 保存できなければ同じアラートを出したままにして、もう一度確認できるようにする。
     var onAcknowledge: ((AIAlertQueue.Item) -> Bool)?
     /// 時刻の表記。テストで固定する
     var timeZone: TimeZone = .current
@@ -37,7 +37,7 @@ final class AIAlertPanelController {
         render()
         let others = queue.items.count - 1
         NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
-            .announcement: "\(item.participantName)からの知らせ。\(item.body)" + (others > 0 ? "。ほか\(others)件" : ""),
+            .announcement: "\(item.participantName)からのアラート。\(item.body)" + (others > 0 ? "。ほか\(others)件" : ""),
             .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
@@ -53,7 +53,7 @@ final class AIAlertPanelController {
         render()
     }
 
-    /// 確認を保存できなかった知らせ。パネルにその旨を出す
+    /// 確認を保存できなかったアラート。パネルにその旨を出す
     private var failedRequestID: UUID?
 
     func collapse() { queue.collapse(); render() }
@@ -119,12 +119,12 @@ final class AIAlertWindow: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// 知らせ1件の面。上にAIの名前・「知らせ」・時刻、中に本文、下に「あとで」「確認した」。
+/// アラート1件の面。上にAIの名前と時刻、中に本文、下に「あとで」「確認した」。
+/// 見出しに種類の語は置かない。パネルの出方とボタンで分かることを重ねて言わないため。
 final class AIAlertCardView: NSView {
     static let padding = NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16)
     let avatar = NSTextField(labelWithString: "")
     let nameLabel = NSTextField(labelWithString: "")
-    let kindLabel = NSTextField(labelWithString: "知らせ")
     let timeLabel = NSTextField(labelWithString: "")
     let bodyLabel = NSTextField(wrappingLabelWithString: "")
     /// 本文が高さの上限を超えたときだけスクロールさせる
@@ -153,8 +153,6 @@ final class AIAlertCardView: NSView {
         nameLabel.font = .systemFont(ofSize: 14, weight: .bold)
         nameLabel.textColor = Washi.ink
         nameLabel.lineBreakMode = .byTruncatingTail
-        kindLabel.font = .systemFont(ofSize: 12, weight: .bold)
-        kindLabel.textColor = Washi.red
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         timeLabel.textColor = Washi.muted
         timeLabel.alignment = .right
@@ -174,7 +172,7 @@ final class AIAlertCardView: NSView {
         failureLabel.isHidden = true
         laterButton.onClick = { [weak self] in self?.onLater?() }
         acknowledgeButton.onClick = { [weak self] in self?.onAcknowledge?() }
-        for view in [avatar, nameLabel, kindLabel, timeLabel, bodyScroll, failureLabel, laterButton, acknowledgeButton] as [NSView] {
+        for view in [avatar, nameLabel, timeLabel, bodyScroll, failureLabel, laterButton, acknowledgeButton] as [NSView] {
             addSubview(view)
         }
         setAccessibilityElement(true)
@@ -191,13 +189,13 @@ final class AIAlertCardView: NSView {
         let time = AIAlertRecord.time(item.receivedAt, timeZone: timeZone)
         timeLabel.stringValue = others > 0 ? "\(time)  ほか\(others)件" : time
         bodyLabel.stringValue = item.body
-        // 同じ本文の知らせが続いても、次の知らせは先頭から読ませる。
+        // 同じ本文のアラートが続いても、次のアラートは先頭から読ませる。
         if shownRequestID != item.requestID {
             shownRequestID = item.requestID
             bodyScroll.contentView.scroll(to: .zero)
         }
         failureLabel.isHidden = !failed
-        setAccessibilityLabel("\(item.participantName)からの知らせ")
+        setAccessibilityLabel("\(item.participantName)からのアラート")
         needsLayout = true
     }
 
@@ -233,12 +231,10 @@ final class AIAlertCardView: NSView {
         timeLabel.sizeToFit()
         let timeWidth = timeLabel.frame.width
         timeLabel.frame = NSRect(x: bounds.width - Self.padding.right - timeWidth, y: top + 4, width: timeWidth, height: 17)
-        kindLabel.sizeToFit()
         let nameX = left + 24 + 8
-        let available = timeLabel.frame.minX - 8 - nameX - kindLabel.frame.width - 8
+        let available = timeLabel.frame.minX - 8 - nameX
         nameLabel.sizeToFit()
         nameLabel.frame = NSRect(x: nameX, y: top + 2, width: min(nameLabel.frame.width, max(0, available)), height: 20)
-        kindLabel.frame = NSRect(x: nameLabel.frame.maxX + 8, y: top + 4, width: kindLabel.frame.width, height: 17)
         let fullHeight = bodyHeight(width: contentWidth)
         bodyLabel.frame = NSRect(x: 0, y: 0, width: contentWidth, height: fullHeight)
         bodyDocument.frame = bodyLabel.frame
@@ -262,9 +258,9 @@ final class AIAlertFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// 「あとで」で畳んだバッジ「知らせ N」。クリックでパネルへ戻す。
+/// 「あとで」で畳んだバッジ「アラート N」。クリックでパネルへ戻す。
 final class AIAlertBadgeView: NSView {
-    var count = 0 { didSet { label.stringValue = "知らせ \(count)"; setAccessibilityLabel("未確認の知らせ \(count)件") } }
+    var count = 0 { didSet { label.stringValue = "アラート \(count)"; setAccessibilityLabel("未確認のアラート \(count)件") } }
     var onClick: (() -> Void)?
     private let label = NSTextField(labelWithString: "")
 

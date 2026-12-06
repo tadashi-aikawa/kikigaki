@@ -103,8 +103,8 @@ public enum AIMarkdown {
                 lines.append("- 辞書の提案: \(event.misheard) → \(event.correct)(\(label)、根拠: \(oneLine(event.evidence.trimmingCharacters(in: .whitespacesAndNewlines))))")
             }
             if let alert = question.alert {
-                lines.append("- 知らせ: " + alert.event.oneLine)
-                lines.append("- 知らせの確認: " + (alert.acknowledgedAt.map { date($0, timeZone: timeZone) } ?? "未確認"))
+                lines.append("- アラート: " + alert.event.oneLine)
+                lines.append("- アラートの確認: " + (alert.acknowledgedAt.map { date($0, timeZone: timeZone) } ?? "未確認"))
             }
             if let accepted = question.acceptance { lines.append("- 受領: " + date(accepted.recordedAt, timeZone: timeZone)) }
             if let result = question.result {

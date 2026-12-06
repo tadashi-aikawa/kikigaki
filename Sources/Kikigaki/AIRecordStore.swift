@@ -80,7 +80,7 @@ final class AIRecordStore {
     var onChange: (() -> Void)?
     /// 会議IDと、新しく取り込んだ返事。再起動で回収した会議では呼ばない
     var onNewResult: ((UUID, AIReplyNotice) -> Void)?
-    /// 会議IDと、新しく取り込んだ見逃せない知らせ。再起動で回収した会議では呼ばない
+    /// 会議IDと、新しく取り込んだアラート。再起動で回収した会議では呼ばない
     var onNewAlert: ((UUID, AIAlertRecord, AIRequest) -> Void)?
     private let registry: AIFileStore
     private let makeHerdr: () throws -> AIHerdr
@@ -223,11 +223,11 @@ final class AIRecordStore {
         }
     }
     /// パネルの「確認した」。会議の記録が無い・保存できないときは警告に残し、パネルからは外す。
-    /// 保存できたか、保存先の会議がもう無いときにtrue。falseならパネルは知らせを出したままにする。
+    /// 保存できたか、保存先の会議がもう無いときにtrue。falseならパネルはアラートを出したままにする。
     @discardableResult
     func acknowledgeAlert(meetingID: UUID, requestID: UUID) -> Bool {
         guard let record = records[meetingID] else { return true }
-        let warning = "知らせの確認を保存できません"
+        let warning = "アラートの確認を保存できません"
         do {
             try record.controller.acknowledgeAlert(requestID)
             if warnings.contains(warning) { warnings.removeAll { $0 == warning }; onChange?() }

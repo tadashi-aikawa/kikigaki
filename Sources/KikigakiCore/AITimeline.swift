@@ -94,7 +94,7 @@ public enum AITimeline {
             default: break
             }
             let replyRow = replyKind(question)
-            // 返事の行が無い送達不明・取消の依頼でも、知らせは送信の行で見えるようにする。
+            // 返事の行が無い送達不明・取消の依頼でも、アラートは送信の行で見えるようにする。
             if replyRow == nil, let alert = question.alert { sendNotes.append(alert.note()) }
             built.append((Item(requestID: request.id, number: request.number, participantName: participant.participantName,
                                automatic: automatic, kind: sendKind, anchor: sendAnchor,

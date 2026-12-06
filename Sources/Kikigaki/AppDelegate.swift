@@ -147,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 停止処理(最終判定と保存)の最中に終了操作を受けたら、保存が終わってから終了する
     private var terminateWhenIdle = false
     private var aiStore: AIRecordStore?
-    /// AIの見逃せない知らせのパネル。会議をまたいでアプリに1つ
+    /// AIのアラートのパネル。会議をまたいでアプリに1つ
     let aiAlerts = AIAlertPanelController()
     private(set) var aiSheet: AIQuestionSheet?
     private(set) var scheduleSheet: AIScheduleSheet?
@@ -240,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.voiceCueNotification?.post(title: "KIKIGAKI · \(source?.name ?? "AI")", body: notice.text)
             }
         }
-        // 見逃せない知らせは会議をまたいで1枚のパネルに積む。OSの通知は出さず、音だけ返答元の設定に従う。
+        // アラートは会議をまたいで1枚のパネルに積む。OSの通知は出さず、音だけ返答元の設定に従う。
         aiAlerts.onAcknowledge = { [weak self] item in
             self?.aiStore?.acknowledgeAlert(meetingID: item.meetingID, requestID: item.requestID) ?? true
         }

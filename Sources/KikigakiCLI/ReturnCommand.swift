@@ -3,7 +3,7 @@ import KikigakiCore
 import KikigakiAIIO
 
 enum MinutesCommandError: Error { case invalidPath }
-/// 知らせは返事より前に返す。理由は `alert` の処理の先頭に書いた。
+/// アラートは返事より前に返す。理由は `alert` の処理の先頭に書いた。
 enum AlertCommandError: Error { case afterReply }
 
 struct ReturnCommand: Sendable {
@@ -205,7 +205,7 @@ struct ReturnCommand: Sendable {
         if action == "alert" {
             let target = base + ["inbox", AIAlertEvent.filename(requestID: request.id)]
             // replyの後は受け付けない。返事を取り込むと会議は回収の登録簿から外れ、停止後はペインも閉じるので、
-            // 後から届いた知らせは再起動や後片付けで読まれないことがある。同じ本文の再実行だけは先の結果を返す。
+            // 後から届いたアラートは再起動や後片付けで読まれないことがある。同じ本文の再実行だけは先の結果を返す。
             let bytes = try input()
             // 末尾の改行を除いた後の長さで判定する。読み込みの上限はそれより緩くしてある。
             guard bytes.count <= AIAlertEvent.bodyBytes * 2 else { throw AIError.tooLarge }
@@ -238,7 +238,7 @@ struct ReturnCommand: Sendable {
             } catch AIFileError.missing {}
             try saveIdentity(session: session, environment: environment, files: files, sessions: sessions, generation: generation)
             do { try files.write(encoded, to: target, replacing: false) }
-            // 1つの依頼に1件。同じ本文の再実行だけを成功にし、違う本文は先の知らせを保って拒否する。
+            // 1つの依頼に1件。同じ本文の再実行だけを成功にし、違う本文は先のアラートを保って拒否する。
             catch AIError.conflict { return try previousID() }
             return event.eventID
         }

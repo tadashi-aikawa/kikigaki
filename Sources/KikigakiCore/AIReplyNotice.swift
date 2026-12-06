@@ -22,7 +22,7 @@ public struct AIReplyNotice: Equatable, Sendable {
 
     public func enabled(_ setting: Bool?) -> Bool { Self.enabled(setting, kind: kind, awaited: awaited) }
 
-    /// 見逃せない知らせの音。人に宛てた知らせなので、確認質問と同じく書かなければ鳴らす。
+    /// アラートの音。人に宛てたアラートなので、確認質問と同じく書かなければ鳴らす。
     public static func alertEnabled(_ setting: Bool?) -> Bool { setting ?? true }
 
     /// 通知の本文。返事の冒頭をMarkdownの記号を外して載せ、長い分はOSに省かせる
