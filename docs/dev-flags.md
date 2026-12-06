@@ -150,7 +150,7 @@ KIKIGAKI_DEBUG_DIARIZATION=on KIKIGAKI_DEBUG_REPLAY_REALTIME=1 \
     - 解像度: 1ptあたり1pxと2pxで撮る。2xの画像名には `-2x` を付ける。
     - 幅: 親窓を420pt・600ptにする。開始シート自体は仕様どおり640pt固定。
     - 内容: 自動の返事待ち、要返答・警告あり、手動の返事待ち、両方未指定、停止後の2段フッター。準備中と両方の返事待ちも撮る。開始シートは予約と手動宛先ありを撮る。
-- 利用者向けサイトの画像は `KIKIGAKI_SITE_CAPTURE=<出力先> swift test --filter SiteCaptureTests` で撮る。開始シート・フッター・画像レーン・画面の記録のメニューを2倍の画素のPNGへ書き出す。
+- 利用者向けサイトの画像は `KIKIGAKI_SITE_CAPTURE=<出力先> swift test --filter SiteCaptureTests` で撮る。開始シート・フッター・画像レーン・画面の記録のメニュー・AIエージェントとのやりとり・録音と書き起こしの操作を2倍の画素のPNGへ書き出す。
     - 入力: `KIKIGAKI_SITE_AVATARS=<フォルダ>` に宛先のアバター `相談.webp` `議事録.webp`、`KIKIGAKI_SITE_SLIDES=<フォルダ>` に画像レーンへ写す画面の `.webp` を名前順に6枚置く。写す画面は公開してよいものだけにする
         - 画面の素材: 公開しているスライド `tadashi-aikawa/open-slide-slides` の `kikigaki-intro` の2・4・6・7・8・10枚目。クリックで出す要素を全部出した形を1920×1080で書き出す。名前順で読むので、`02.webp` `04.webp` のようにページ番号を2桁で付ける。ウィンドウ名の「KIKIGAKI — 声をすべてドキュメントに」はこのデッキの題
     - ディスプレイ名: 内蔵ディスプレイの `Built-in Retina Display` に固定する。実機の外付けディスプレイの型番を写さない
@@ -159,7 +159,18 @@ KIKIGAKI_DEBUG_DIARIZATION=on KIKIGAKI_DEBUG_REPLAY_REALTIME=1 \
     - 画面の記録のメニュー `screen-menu` は、`KIKIGAKI_SITE_MENU=1` を添えたときだけ撮る。本物のメニューを画面に一瞬出して `screencapture -l` で撮るので、撮る間はMacへ触らない
         - 理由: メニューは画面に出さないと描けない。操作が入るとメニューが閉じる
         - 実行する端末に画面収録の許可が要る
-    - 切り出し: 開始シートは四辺を32px切る。`earphones.webp` はその上端から524px。フッターは幅479ptで撮り、左12px・上2pxから934×100px。`screen-lane` とメニューは切らない
+    - AIエージェントとのやりとり: 宛先「相談」との会話
+        - `ai-question`: 確認質問の「要返答」の行。書き起こしウィンドウごと撮る
+        - `ai-replacements`: 返事の下の辞書の提案2件と、フッターの「要判断」。書き起こしウィンドウごと撮る。依頼と手動の宛先は、どちらも辞書の提案を有効にした形にそろえる
+        - `replacement-review`: 「要判断」から開いた提案の一覧。ポップオーバーの中身だけを撮る
+        - `alert-panel`: 2件を積んだアラートのパネル。パネルの中身だけを撮る
+            - 撮る間、本物のパネルがディスプレイの上に一瞬出る
+    - 録音と書き起こしの操作
+        - `dictionary-register`: 「辞書に登録…」のシート。登録先はプロジェクトの辞書。シートの中身だけを撮る
+            - シートの背景は透けるので、変換の前に書き起こしウィンドウの背景色 `#F5EAD9` へ重ねる。透けたままだと、サイトで拡大したときに暗い背景へ黒い文字が乗る
+        - `speaker-filter`: 森で絞り込んだ書き起こしウィンドウ
+        - `next-meeting`: 次の会議の予約が1件ある開始シート
+    - 切り出し: 開始シートは四辺を32px切る。`earphones.webp` はその上端から524px。フッターは幅479ptで撮り、左12px・上2pxから934×100px。`next-meeting` は左32px・上28pxから760×228px。`screen-lane` とメニュー、AIエージェントとのやりとり、`dictionary-register` と `speaker-filter` は切らない
         - `screen-lane-expanded`: 上350pxから1318×1082px。森の発言から、開いたトレイの次の画像まで
         - `screen-lane-wide`: 上端から2080×1178px。「+2枚」のトレイまでで、下の「最新の発言へ」を写さない
     - 変換: `cwebp -q 92 -m 6 -sharp_yuv`。`site/public/captures/` へ置く

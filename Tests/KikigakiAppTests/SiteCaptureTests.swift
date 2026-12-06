@@ -54,6 +54,36 @@ extension AppKitTests {
         guard output != nil else { return }
         NSApplication.shared.setActivationPolicy(.prohibited)
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let (sheet, cleanup) = try startSheet(root: root)
+        defer { cleanup() }
+        try await settle()
+        let scroll = try #require(sheet.window.contentView as? NSScrollView)
+        let view = try #require(scroll.documentView)
+        view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
+        try write(view, rect: scroll.documentVisibleRect, name: "start-sheet")
+    }
+
+    /// 次の会議の予約。端末から予約した「勉強会の準備」が、開始シートの一番上の候補で選ばれている。
+    /// シートの上の部分だけを使うので、切り出しは撮影の後に行う。
+    @Test func 次の会議の予約() async throws {
+        guard output != nil else { return }
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let minutes = root.appendingPathComponent("勉強会の準備.md")
+        try Data("# 勉強会の準備\n".utf8).write(to: minutes)
+        let next = try NextMeeting(minutesPath: minutes.path, title: "勉強会の準備", at: "2026-11-04T10:00",
+                                   ai: "議事録", manual: "相談")
+        let (sheet, cleanup) = try startSheet(root: root, nextMeetings: [next])
+        defer { cleanup() }
+        try await settle()
+        let scroll = try #require(sheet.window.contentView as? NSScrollView)
+        let view = try #require(scroll.documentView)
+        view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
+        try write(view, rect: scroll.documentVisibleRect, name: "next-meeting")
+    }
+
+    /// 開始シートを、前回の撮影と同じ「相談」と「議事録」の宛先で開く。
+    private func startSheet(root: URL, nextMeetings: [NextMeeting] = []) throws -> (StartSheet, () -> Void) {
         let consult = avatar("相談").map { "avatar = \"\($0)\"\n" } ?? ""
         let minutes = avatar("議事録").map { "avatar = \"\($0)\"\n" } ?? ""
         let profiles = ResolvedConfig(config: try ConfigLoader.parse(toml: """
@@ -82,11 +112,11 @@ extension AppKitTests {
         """), home: root).aiProfiles
         let suite = "SiteCaptureTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let sheet = StartSheet(profiles: profiles, diarizationEnabled: true,
                                exclusion: AudioExclusion(enabled: false, thresholdDBFS: -45),
                                minutesPath: "/Users/Shared/KIKIGAKI/minutes/勉強会の準備.md",
                                minutesHistory: ["/Users/Shared/KIKIGAKI/minutes/勉強会の準備.md"],
+                               nextMeetings: nextMeetings,
                                defaults: defaults, systemAudioMode: .include,
                                screenDisplays: [display], screenDisplayName: display.name,
                                outputKind: { .builtInSpeaker }, microphoneName: { "USB MICROPHONE" })
@@ -94,12 +124,7 @@ extension AppKitTests {
                               styleMask: [.titled], backing: .buffered, defer: false)
         sheet.present(on: parent)
         keyAppearance(sheet.window)
-        defer { sheet.close() }
-        try await settle()
-        let scroll = try #require(sheet.window.contentView as? NSScrollView)
-        let view = try #require(scroll.documentView)
-        view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
-        try write(view, rect: scroll.documentVisibleRect, name: "start-sheet")
+        return (sheet, { sheet.close(); defaults.removePersistentDomain(forName: suite) })
     }
 
     /// 画像レーン。勉強会の資料を流しながら話している録音中の会議。間の2枚はトレイに畳む。
@@ -268,6 +293,238 @@ extension AppKitTests {
         let footer = controller.compactFooter
         footer.displayIfNeeded()
         try write(footer, rect: footer.bounds, name: "footer")
+    }
+
+    // MARK: - AIエージェントとのやりとり
+
+    /// 勉強会の準備の会議。画像レーンと同じ3人で、AIエージェントの宛先は「相談」。
+    private let meetingStart = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 4, hour: 10, minute: 2, second: 10))!
+    private let meetingNames = SpeakerNames([0: "青木", 1: "森", 2: "星野"])
+
+    /// 「相談」への依頼を1件、送って受け付けられたところまで進めた会話。
+    private func consultation(root: URL, lines: [String], question: String, at seconds: Double,
+                              suggestReplacements: Bool = false) throws -> (AIConversation, AIRequest) {
+        var history = try AIStreamHistory(meetingID: UUID())
+        let snapshot = try history.prepare(lines: lines, outputDirectory: root)
+        let participant = AIParticipantContext(streamID: history.streamID, requestID: UUID(), sessionGeneration: 1,
+            participantName: "相談", cliPath: root.appendingPathComponent("helper").path,
+            sessionPath: root.appendingPathComponent(".kikigaki-context/\(snapshot.meetingID.uuidString)/"
+                + AIEnvelope.sessionPath(slot: 1, generation: 1)).path, requestToken: "site",
+            question: question, capturedAt: meetingStart.addingTimeInterval(seconds), audioCutoffSeconds: seconds,
+            profile: "相談", profileSlot: 1, replacementSuggestion: suggestReplacements ? .init(rejected: []) : nil)
+        let request = try AIRequest(envelope: AIEnvelope(snapshot: snapshot, participant: participant), number: 1,
+                                    voiceQuestion: "", snapshot: snapshot)
+        var conversation = AIConversation(meetingID: history.meetingID)
+        try conversation.append(request)
+        try conversation.update(request.id) {
+            try $0.beginSending(at: meetingStart.addingTimeInterval(seconds)); try $0.submitted()
+        }
+        return (conversation, request)
+    }
+
+    /// 録音中の書き起こしウィンドウへ会話を出す。手動の宛先は「相談」。
+    private func meetingWindow(size: NSSize, utterances: [Utterance], conversation: AIConversation,
+                               elapsed: Double, suggestReplacements: Bool = false) throws -> (TranscriptWindowController, NSWindow, () -> Void) {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let suite = "SiteCaptureTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let controller = TranscriptWindowController(shouldReduceMotion: { true }, minutesDefaults: defaults, textDefaults: defaults)
+        let window = try #require(controller.window)
+        window.setFrameAutosaveName("")
+        window.setFrame(NSRect(x: 20000, y: 20000, width: size.width, height: size.height), display: false)
+        window.orderFront(nil)
+        controller.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
+        var ai = AIViewState(conversation: conversation)
+        ai.participant = "相談"
+        ai.profiles = [(slot: 1, name: "相談")]
+        if let consult = avatar("相談") { ai.avatarSources[1] = consult }
+        // 実際のアプリの AIModelLabel(profile:) と同じく、CLIの名前を頭に付ける
+        ai.modelLabels = [1: AIModelLabel(model: "claude-opus-5-5", effort: "medium", directory: "meeting", provider: "Claude")]
+        var state = SessionSnapshot(ai: ai, state: .recording, utterances: utterances,
+                                    timeline: MeetingTimeline(startedAt: meetingStart), names: meetingNames)
+        state.elapsed = elapsed
+        state.markdownURL = URL(fileURLWithPath: "/Users/Shared/KIKIGAKI/2026-11-04_1002.md")
+        state.detectedSpeakerSlots = [0, 1, 2]
+        state.manualDestination = .init(slot: 1, name: "相談", avatar: avatar("相談"), identifySpeakers: true,
+                                        suggestReplacements: suggestReplacements)
+        state.manualDraftSendState = .ready(appendix: false)
+        controller.apply(state)
+        let cleanup = {
+            controller.minutesSplit.preview.stop()
+            window.orderOut(nil)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        return (controller, window, cleanup)
+    }
+
+    /// ウィンドウの中身を、一番上から撮る。
+    private func shootWindow(_ controller: TranscriptWindowController, _ window: NSWindow, name: String) async throws {
+        try await settle()
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        controller.transcriptDocument.scroll(NSPoint(x: 0, y: 0)); controller.scrolled()
+        content.layoutSubtreeIfNeeded(); content.displayIfNeeded()
+        try write(content, rect: content.bounds, name: name)
+    }
+
+    /// 確認質問。「相談」が参加者の上限を聞き返し、朱の「要返答」と「返答する」が付いた行。
+    @Test func 確認質問() async throws {
+        guard output != nil else { return }
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let rows = [
+            Utterance(speaker: 0, start: 0, end: 6, text: "勉強会は来週の木曜、15時からでどうでしょう。"),
+            Utterance(speaker: 1, start: 7, end: 12, text: "会場は第2会議室を押さえておきます。"),
+            Utterance(speaker: 2, start: 13, end: 19, text: "準備で抜けていることがないか、相談に聞いてみましょう。")
+        ]
+        var (conversation, request) = try consultation(root: root,
+            lines: ["[10:02:10] 青木: 勉強会は来週の木曜、15時からでどうでしょう。"],
+            question: "勉強会の準備で抜けている観点はありますか", at: 20)
+        try conversation.receive(AIReceiveEvent(request: request, kind: .needsInput, recordedAt: meetingStart.addingTimeInterval(52),
+            body: "参加者の上限は決まっていますか? 第2会議室は12人までです。人数によって会場と配布資料の部数が変わるので、上限を教えてください。",
+            reason: "clarification"),
+            at: meetingStart.addingTimeInterval(52))
+        let (controller, window, cleanup) = try meetingWindow(size: NSSize(width: 600, height: 670), utterances: rows,
+                                                             conversation: conversation, elapsed: 60)
+        defer { cleanup() }
+        try await shootWindow(controller, window, name: "ai-question")
+    }
+
+    /// 辞書の提案の会議。「相談」が2つの聞き違いを提案し、書き起こしは提案した語へ置き換わっている。
+    private func suggestionMeeting(root: URL) throws -> (rows: [Utterance], conversation: AIConversation) {
+        func replaced(_ utterance: Utterance, _ original: String, _ word: String) -> Utterance {
+            var value = utterance
+            let location = (value.text as NSString).range(of: word).location
+            value.replacements = [.init(location: location, length: word.utf16.count, original: original)]
+            return value
+        }
+        let rows = [
+            replaced(Utterance(speaker: 0, start: 0, end: 7, text: "次期リリースのデモは、勉強会の最後に入れましょう。"), "時期リリース", "次期リリース"),
+            replaced(Utterance(speaker: 1, start: 8, end: 15, text: "KIKIGAKIの画像レーンを使って、スライドと発言を並べて見せます。"), "キキガキ", "KIKIGAKI"),
+            Utterance(speaker: 2, start: 16, end: 21, text: "流れを議事録にまとめてもらいましょう。")
+        ]
+        var (conversation, request) = try consultation(root: root,
+            lines: ["[10:02:10] 青木: 時期リリースのデモは、勉強会の最後に入れましょう。",
+                    "[10:02:18] 森: キキガキの画像レーンを使って、スライドと発言を並べて見せます。"],
+            question: "デモの流れを議事録へまとめてください", at: 22, suggestReplacements: true)
+        for (index, misheard, correct, evidence) in [
+            (1, "時期リリース", "次期リリース", "[10:02:10] 青木: 時期リリースのデモは、勉強会の最後に入れましょう。\n次の版のリリースの話なので「次期」"),
+            (2, "キキガキ", "KIKIGAKI", "[10:02:18] 森: キキガキの画像レーンを使って、スライドと発言を並べて見せます。\nこの会議で使っているアプリの名前")
+        ] {
+            try conversation.recordReplacement(AIReplacementEvent(request: request, index: index, misheard: misheard, correct: correct,
+                evidence: evidence, recordedAt: meetingStart.addingTimeInterval(50)), accepted: true)
+        }
+        try conversation.receive(AIReceiveEvent(request: request, kind: .answered, recordedAt: meetingStart.addingTimeInterval(55),
+            body: "議事録の「勉強会の流れ」に、最後に次期リリースのデモを入れることと、画像レーンでスライドと発言を並べて見せることを足しました。"),
+            at: meetingStart.addingTimeInterval(55))
+        return (rows, conversation)
+    }
+
+    /// 辞書の提案。返事の下に2件の提案が並び、フッターに「要判断」が出ている。
+    @Test func 辞書の提案() async throws {
+        guard output != nil else { return }
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let meeting = try suggestionMeeting(root: root)
+        let (controller, window, cleanup) = try meetingWindow(size: NSSize(width: 600, height: 720), utterances: meeting.rows,
+                                                             conversation: meeting.conversation, elapsed: 60,
+                                                             suggestReplacements: true)
+        defer { cleanup() }
+        try await shootWindow(controller, window, name: "ai-replacements")
+    }
+
+    /// フッターの「要判断」から開いた、まだ決めていない提案の一覧。
+    @Test func 辞書の提案の一覧() async throws {
+        guard output != nil else { return }
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let meeting = try suggestionMeeting(root: root)
+        let (controller, window, cleanup) = try meetingWindow(size: NSSize(width: 600, height: 720), utterances: meeting.rows,
+                                                             conversation: meeting.conversation, elapsed: 60,
+                                                             suggestReplacements: true)
+        defer { cleanup() }
+        try await settle()
+        window.contentView?.layoutSubtreeIfNeeded()
+        controller.compactFooter.replacements.callback?()
+        let popover = try #require(controller.replacementPopover)
+        defer { popover.close() }
+        let surface = try #require(popover.list.superview?.superview?.superview)
+        try await settle()
+        surface.layoutSubtreeIfNeeded(); surface.displayIfNeeded()
+        try write(surface, rect: surface.bounds, name: "replacement-review")
+    }
+
+    /// アラートのパネル。「相談」からのアラートが2件、新しいものを上にして積まれている。
+    @Test func アラート() async throws {
+        guard output != nil else { return }
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let controller = AIAlertPanelController()
+        controller.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        defer { controller.panel.orderOut(nil) }
+        let meeting = UUID()
+        for (minutes, body) in [
+            (13, "次回の定例までに、勉強会の配布資料を印刷する担当を決めてください。"),
+            (28, "リマインド: 10時30分になりました。第2会議室の予約を森さんが確かめると言っていました。")
+        ] {
+            controller.add(.init(meetingID: meeting, requestID: UUID(), participantName: "相談", body: body,
+                                 receivedAt: meetingStart.addingTimeInterval(Double(minutes) * 60), avatar: avatar("相談")),
+                           screen: NSScreen.screens.first)
+        }
+        for _ in 0..<200 where controller.cards.contains(where: { $0.avatar.image == nil }) && avatar("相談") != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let view = try #require(controller.panel.contentView)
+        view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
+        try write(view, rect: view.bounds, name: "alert-panel")
+    }
+
+    // MARK: - 録音と書き起こし
+
+    /// 「辞書に登録…」のシート。「時期リリース」を選んで開き、正しい語を入れたところ。
+    /// プロジェクトの辞書がある会議で、登録先は既定の「プロジェクト」。
+    @Test func 辞書に登録() async throws {
+        guard output != nil else { return }
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let rows = [Utterance(speaker: 0, start: 0, end: 7, text: "時期リリースのデモは、勉強会の最後に入れましょう。")]
+        let (controller, window, cleanup) = try meetingWindow(size: NSSize(width: 600, height: 610), utterances: rows,
+                                                             conversation: AIConversation(meetingID: UUID()), elapsed: 10)
+        defer { cleanup() }
+        controller.projectDictionaryURL = URL(fileURLWithPath: "/Users/Shared/KIKIGAKI/study/.kikigaki/dictionary.toml")
+        controller.showReplacementRegistration(variant: "時期リリース")
+        let sheet = try #require(window.attachedSheet)
+        defer { window.endSheet(sheet) }
+        let word = try #require(sheet.contentView.flatMap { findSubview(NSComboBox.self, in: $0) })
+        try await settle()
+        // 正しい語は、開いたシートの欄へ打ち込んだのと同じ経路で入れる。
+        // 先に値を置くと、欄を選んだときに全体が灰色の選択範囲になって写る
+        let editor = try #require(word.currentEditor() as? NSTextView)
+        editor.insertText("次期リリース", replacementRange: NSRange(location: 0, length: 0))
+        try await settle()
+        let view = try #require(sheet.contentView)
+        view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
+        try write(view, rect: view.bounds, name: "dictionary-register")
+    }
+
+    private func findSubview<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let match = view as? T { return match }
+        for child in view.subviews { if let match = findSubview(type, in: child) { return match } }
+        return nil
+    }
+
+    /// 話者での絞り込み。森の発言だけを出し、ほかの発言は件数の線に畳んでいる。
+    @Test func 話者で絞り込む() async throws {
+        guard output != nil else { return }
+        let rows = [
+            Utterance(speaker: 0, start: 0, end: 6, text: "勉強会は来週の木曜、15時からでどうでしょう。"),
+            Utterance(speaker: 1, start: 7, end: 12, text: "会場は第2会議室を押さえておきます。"),
+            Utterance(speaker: 2, start: 13, end: 18, text: "配布資料は何部いりますか。"),
+            Utterance(speaker: 0, start: 19, end: 23, text: "12部あれば足ります。"),
+            Utterance(speaker: 1, start: 24, end: 31, text: "資料の最後に、次期リリースのデモの流れを1枚足します。"),
+            Utterance(speaker: 2, start: 32, end: 36, text: "印刷は私が引き受けます。"),
+            Utterance(speaker: 0, start: 37, end: 41, text: "では、木曜にお願いします。")
+        ]
+        let (controller, window, cleanup) = try meetingWindow(size: NSSize(width: 600, height: 490), utterances: rows,
+                                                             conversation: AIConversation(meetingID: UUID()), elapsed: 45)
+        defer { cleanup() }
+        controller.setFilter([.speaker(1)])
+        try await shootWindow(controller, window, name: "speaker-filter")
     }
 }
 }
