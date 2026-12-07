@@ -30,8 +30,14 @@ extension AppKitTests {
         store.scan(questions: [q]); #expect(!store.needsRecovery)
         try FileManager.default.removeItem(at: disk.parts.reduce(root) { $0.appendingPathComponent($1) })
         store.scan(questions: [q]); #expect(!store.needsRecovery && store.state.minutesPath == "/tmp/第二世代.md")
+        // 取り込み済みの通知は読み直さないので、書き換えられても回収には残さない
         try disk.files.write(Data("invalid event".utf8), to: inbox)
-        store.scan(questions: [q]); #expect(store.needsRecovery)
+        store.scan(questions: [q]); #expect(!store.needsRecovery)
+        // 未適用の通知が読めなければ回収に残す
+        let next = try question(root: root, meeting: meeting, generation: 2)
+        try disk.files.write(Data("invalid event".utf8),
+            to: Array(disk.parts.dropLast()) + ["inbox", "\(next.request.id.uuidString).minutes.json"])
+        store.scan(questions: [q, next]); #expect(store.needsRecovery)
     }
 
     @Test func 競合で操作を最新状態へ再適用し無変更走査では通知しない() throws {

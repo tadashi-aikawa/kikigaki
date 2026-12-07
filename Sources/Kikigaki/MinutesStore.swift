@@ -33,6 +33,10 @@ import KikigakiAIIO
     var onChange: (() -> Void)?
     var onPreviewChange: (() -> Void)?
     private var pendingSelection: (path: String?, date: Date)?
+    /// 読み終えた議事録の通知の位置。依頼ごとに1件
+    private var knownPositions: [UUID: MinutesEventPosition] = [:]
+    /// 保存先の中にあることを確かめたrequest
+    private var validatedRequests: Set<UUID> = []
     var needsRecovery: Bool { hasPendingEvents }
     /// 保存直前に競合を再現する検証用の注入点。通常の更新には処理を挟まない。
     var beforeSave: (() throws -> Void)?
@@ -105,7 +109,8 @@ import KikigakiAIIO
     }
 
     /// 既知の送信済みrequestだけを読む。resultより後に来ても会話の状態は変更しない。
-    func scan(questions: [AIQuestion]) {
+    /// `inbox` は走査の頭で一覧した受信箱のファイル名。一覧に無い通知は開かない。nilなら1つずつ開く
+    func scan(questions: [AIQuestion], inbox: Set<String>? = nil) {
         let previous = change
         defer { notify(after: previous) }
         hasPendingEvents = false
@@ -116,12 +121,23 @@ import KikigakiAIIO
             return
         }
         var events: [(AIMinutesEvent, AIRequest)] = []
+        /// 適用済みとして読まなかった通知があるか。保存の耐久化を確かめられなかったときは、読んだ通知と同じく回収に残す
+        var skipped = false
         for question in questions where question.sendAttemptedAt != nil {
+            // 到達点以下の通知は適用されないので読み直さない。通知は新規作成でしか書かれず、位置は変わらない。
+            // 到達点が戻ったとき(作り直した `minutes.json`)は、ここを抜けて読み直す
+            if let known = knownPositions[question.request.id], let last = saved.lastEvent, known <= last { skipped = true; continue }
             let request = question.request, name = question.request.id.uuidString + ".minutes.json"
             do {
-                try request.envelope.validatePaths(outputDirectory: storage.files.root)
+                // requestと保存先は変わらないので、確かめたrequestは確かめ直さない
+                if !validatedRequests.contains(request.id) {
+                    try request.envelope.validatePaths(outputDirectory: storage.files.root)
+                    validatedRequests.insert(request.id)
+                }
+                if let inbox, !inbox.contains(name) { continue }
                 let bytes = try storage.files.read(Array(storage.parts.dropLast()) + ["inbox", name], limit: AILimits.eventBytes)
                 let event = try AIInbox.decodeMinutes(bytes, filename: name, for: request)
+                knownPositions[request.id] = event.position
                 events.append((event, request))
             } catch AIFileError.missing { continue }
             catch { hasPendingEvents = true; warning = "受信箱の議事録通知を検証できません" }
@@ -142,7 +158,7 @@ import KikigakiAIIO
             if pendingSelection == nil { hasSaveFailure = false }
             if !needsRecovery && pendingSelection == nil { warning = rejected ? "会議の管理ファイルへの議事録通知を無視しました" : nil }
         } catch {
-            hasPendingEvents = hasPendingEvents || !events.isEmpty
+            hasPendingEvents = hasPendingEvents || !events.isEmpty || skipped
             hasSaveFailure = true
             warning = "議事録の設定を保存・復元できません。通知は受信箱に残っています"
         }

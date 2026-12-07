@@ -131,6 +131,54 @@ extension AppKitTests {
         #expect(controller.progressReports[request.id]?.editingTotal == 5)
         #expect(controller.warning == nil && controller.invalidInboxFiles.isEmpty)
     }
+    @Test func 取り込み済みの依頼のファイルは走査で読み直さず未取り込みの返事は取り込む() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let fake = FakeHerdr(); await fake.setProvider("claude"); await fake.setSession("main")
+        let config = ResolvedAIConfig(config: AIConfig(cli: .claude), home: root)
+        let controller = try testAIController(meetingID: UUID(), outputDirectory: root, herdr: AIHerdr(run: { try await fake.run($0, $1) }))
+        let request = try prepare(controller, config)
+        try await controller.connect(config: config, label: "test", executable: URL(fileURLWithPath: "/tmp/fake"), arguments: [])
+        try await controller.send(request, config: config)
+        let base = [".kikigaki-context", controller.meetingID.uuidString, "ai"]
+        let files = AIFileStore(root: root)
+        let session = try AIJSON.decode(AISessionRecord.self, from: files.read(base + ["sessions", "1.json"]))
+        let sent = try #require(controller.conversation.questions[0].sendAttemptedAt)
+        let payload = Data("{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"main\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/a.md\"}}".utf8)
+        let hook = try AIHookObservation(payload: payload, session: session, now: sent.addingTimeInterval(1))
+        let report = try AIProgressEvent(request: request, phase: .editing, recordedAt: sent.addingTimeInterval(2), total: 5)
+        let accept = try AIReceiveEvent(request: request, kind: .accept, recordedAt: sent.addingTimeInterval(1))
+        let answered = try AIReceiveEvent(request: request, kind: .answered, recordedAt: sent.addingTimeInterval(3), body: "回答")
+        try files.write(AIJSON.encode(hook), to: base + ["inbox", hook.filename], replacing: false)
+        for (name, event) in [(report.filename, try AIJSON.encode(report)), (accept.filename, try AIJSON.encode(accept)),
+                              (answered.filename, try AIJSON.encode(answered))] {
+            try files.write(event, to: base + ["inbox", name], replacing: false)
+        }
+        controller.scan()
+        #expect(controller.conversation.questions[0].state == .answered)
+        #expect(controller.progressReports[request.id] == .editing(total: 5))
+        // 取り込み済みのファイルが壊れても、読み直さないので警告も記録の変化も起きない
+        let received = controller.conversation
+        for name in [hook.filename, report.filename, accept.filename, answered.filename] {
+            try files.write(Data("broken".utf8), to: base + ["inbox", name])
+        }
+        controller.scan()
+        #expect(controller.invalidInboxFiles.isEmpty && controller.warning == nil)
+        #expect(controller.conversation == received)
+        #expect(controller.progressReports[request.id] == .editing(total: 5))
+        // 返事の後に保存されたアラートも、返事を取り込んだ後の走査で拾う
+        let alert = try AIAlertEvent(request: request, body: "見積もりの件", recordedAt: sent.addingTimeInterval(4))
+        try files.write(AIJSON.encode(alert), to: base + ["inbox", AIAlertEvent.filename(requestID: request.id)], replacing: false)
+        controller.scan()
+        #expect(controller.conversation.questions[0].alert != nil)
+        // まだ取り込んでいない返事は従来どおり取り込む
+        let second = try prepare(controller, config)
+        try await controller.send(second, config: config)
+        let reply = try AIReceiveEvent(request: second, kind: .answered, recordedAt: sent.addingTimeInterval(5), body: "次の回答")
+        try files.write(AIJSON.encode(reply), to: base + ["inbox", reply.filename], replacing: false)
+        controller.scan()
+        #expect(controller.conversation.questions[1].result?.body == "次の回答")
+        #expect(controller.invalidInboxFiles.isEmpty && controller.warning == nil)
+    }
     @Test func Claude背景処理の観測中は返送未確認を出さず別sessionを混ぜない() async throws {
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let fake = FakeHerdr(); await fake.setProvider("claude"); await fake.setSession("main")

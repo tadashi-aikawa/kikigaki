@@ -75,6 +75,14 @@ final class AIConversationController {
     private var scanWarning: String?
     /// 後片付けで閉じたherdrのペインを持つ枠。閉じた先へは送らず、開き直さない
     private var closedSlots: Set<Int> = []
+    /// 結果を取り込んだ依頼の、読み終えた進行の申告。nilは申告が無かったこと。再起動後は一度だけ読み直す
+    private var settledProgress: [UUID: AIProgressReport?] = [:]
+    /// 読み終えたフック観測。ファイル名ごとに1回だけ読む。どの枠のものかは毎回の走査で決め直す
+    private var hookObservations: [String: AIHookObservation] = [:]
+    /// 走査の頭で1回だけ一覧した受信箱のファイル名。無いファイルを1つずつ開いて確かめないために使う。
+    /// 一覧の後に保存されたファイルは次の走査で拾う。一覧できなかった走査と走査の外ではnilで、1つずつ開く
+    private var inboxNames: Set<String>?
+    private func inInbox(_ name: String) -> Bool { inboxNames?.contains(name) ?? true }
     /// 既定のチャネル。プロファイル未指定の呼び出しと旧requestの帰属先
     private(set) var defaultSlot = 1
 
@@ -570,7 +578,10 @@ final class AIConversationController {
         var events: [AISpeakerEvent] = []
         for q in conversation.questions where q.sendAttemptedAt != nil && q.request.envelope.participant.speakerIdentification != nil {
             for letter in SpeakerNames.letters {
+                // 取り込み済みの割当は読み直さない。ファイルは新規作成でしか書かれない
+                guard !conversation.processedSpeakerIDs.contains("\(q.request.id.uuidString)/speaker/\(letter)") else { continue }
                 let filename = "\(q.request.id.uuidString).speaker.\(letter).json"
+                guard inInbox(filename) else { continue }
                 do {
                     let bytes = try files.read(base + ["inbox", filename], limit: AILimits.eventBytes)
                     let event = try AIInbox.decodeSpeaker(bytes, filename: filename, for: q.request)
@@ -618,6 +629,7 @@ final class AIConversationController {
                 // 読み終えた番号は読み直さない。依頼が増えても再走査の読み込みを増やさない
                 guard !conversation.processedReplacementIDs.contains("\(q.request.id.uuidString)/replacement/\(index)") else { continue }
                 let filename = AIReplacementEvent.filename(requestID: q.request.id, index: index)
+                guard inInbox(filename) else { continue }
                 do {
                     let bytes = try files.read(base + ["inbox", filename], limit: AILimits.eventBytes)
                     events.append(try AIInbox.decodeReplacement(bytes, filename: filename, for: q.request))
@@ -668,16 +680,22 @@ final class AIConversationController {
         let oldBackground = channels.mapValues { $0.hookBackgroundRunning }
         invalidInboxFiles = []
         scanWarning = nil
+        inboxNames = (try? files.directory(base + ["inbox"], create: false))
+            .flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) }.map(Set.init)
+        defer { inboxNames = nil }
         scanHooks()
         beforeMinutesScanForReplay?()
         // resultのcommit/onChangeより先に議事録の保存失敗を確定し、登録簿から脱落させない。
-        minutes.scan(questions: conversation.questions)
+        minutes.scan(questions: conversation.questions, inbox: inboxNames)
         scanSpeakers()
         scanReplacements()
         var events: [AIReceiveEvent] = []
         for q in conversation.questions where q.sendAttemptedAt != nil {
-            for suffix in ["accept", "result"] {
+            // 取り込み済みの返事は読み直さない。CLIは受信箱へ新規作成でしか書かないので、取り込んだ後に中身は変わらない。
+            // 読み直すと依頼が増えるほど走査が重くなる。取り込み後の書き換えは検出しない(受け入れたリスクの範囲)
+            for (suffix, received) in [("accept", q.acceptance != nil), ("result", q.result != nil)] where !received {
                 let name = q.request.id.uuidString + "." + suffix + ".json"
+                guard inInbox(name) else { continue }
                 do {
                     let bytes = try files.read(base + ["inbox", name], limit: AILimits.eventBytes)
                     events.append(try AIInbox.decode(bytes, filename: name, for: q.request))
@@ -755,8 +773,10 @@ final class AIConversationController {
     private func scanResolutions() {
         var next = conversation
         var changed = false
-        for target in conversation.questions where target.result?.kind == .needsInput {
+        // 声の返答を取り込み済みの確認質問は読み直さない。手で返答済みの問いは、届いた返答の食い違いを従来どおり警告する
+        for target in conversation.questions where target.result?.kind == .needsInput && target.resolution?.source != .voice {
             let name = "\(target.request.id.uuidString).resolve.json"
+            guard inInbox(name) else { continue }
             do {
                 let bytes = try files.read(base + ["inbox", name], limit: AILimits.eventBytes)
                 let raw = try AIJSON.decode(AIResolutionEvent.self, from: bytes)
@@ -782,6 +802,9 @@ final class AIConversationController {
         let now = Date()
         for q in conversation.questions where q.sendAttemptedAt != nil && q.alert == nil {
             let name = AIAlertEvent.filename(requestID: q.request.id)
+            // 返事待ちの依頼は一覧に頼らず直接読む。一覧の途中で保存されたアラートを取りこぼして返事だけ取り込むと、
+            // 「返事より前に保存されたアラートは返事と同じ走査で拾う」順序が崩れる
+            guard q.result == nil || inInbox(name) else { continue }
             do {
                 let bytes = try files.read(base + ["inbox", name], limit: AILimits.eventBytes)
                 let event = try AIInbox.decodeAlert(bytes, filename: name, for: q.request)
@@ -821,10 +844,17 @@ final class AIConversationController {
     private func scanEditing() {
         var reports: [UUID: AIProgressReport] = [:]
         for q in conversation.questions where q.sendAttemptedAt != nil {
-            var isEditing = false, total: Int?, isReplying = false
+            // 結果を取り込んだ依頼の到達は、一度読めば変わらない。申告は新規作成でしか書かれず、
+            // 結果より後の申告は数えないため。読み直さず、前に読んだ到達を使う
+            if let settled = settledProgress[q.request.id] {
+                if let settled { reports[q.request.id] = settled }
+                continue
+            }
+            var isEditing = false, total: Int?, isReplying = false, unreadable = false
             // ステージごとに1ファイル。片方が壊れていても、もう片方の申告は読める。
             for phase in AIProgressEvent.Phase.allCases {
                 let name = AIProgressEvent.filename(requestID: q.request.id, phase: phase)
+                guard inInbox(name) else { continue }
                 do {
                     let bytes = try files.read(base + ["inbox", name], limit: AILimits.eventBytes)
                     let event = try AIInbox.decodeProgress(bytes, filename: name, for: q.request)
@@ -835,11 +865,13 @@ final class AIConversationController {
                     case .replying: isReplying = true
                     }
                 } catch AIFileError.missing { continue }
-                catch { invalidInboxFiles.append(name); scanWarning = "受信箱のイベントを検証できません" }
+                catch { unreadable = true; invalidInboxFiles.append(name); scanWarning = "受信箱のイベントを検証できません" }
             }
-            if isEditing || isReplying {
-                reports[q.request.id] = AIProgressReport(isEditing: isEditing, editingTotal: total, isReplying: isReplying)
-            }
+            let report = isEditing || isReplying
+                ? AIProgressReport(isEditing: isEditing, editingTotal: total, isReplying: isReplying) : nil
+            if let report { reports[q.request.id] = report }
+            // 読めない申告は毎回警告に出すので、固定しない
+            if q.result != nil, !unreadable { settledProgress[q.request.id] = .some(report) }
         }
         // フックは総数を出せず、どのrequestのものかも名乗らない。返事待ちの依頼へだけ、
         // 送信より後の観測を補助として付ける。自己申告のある依頼は上書きしない。
@@ -872,7 +904,7 @@ final class AIConversationController {
         let base = [".kikigaki-context", meetingID.uuidString, "ai"]
         do {
             let inbox = try store.directory(base + ["inbox"], create: false)
-            let names = try FileManager.default.contentsOfDirectory(atPath: inbox.path)
+            let names = try inboxNames.map { $0.sorted() } ?? FileManager.default.contentsOfDirectory(atPath: inbox.path)
             var identities: [Int: String] = [:]
             for (channel, _) in owners {
                 if let identity = channel.connection?.sessionID ?? (try? AIJSON.decode(String.self,
@@ -884,9 +916,14 @@ final class AIConversationController {
             var latest: [Int: AIHookObservation] = [:], latestEdit: [Int: AIHookObservation] = [:]
             for name in names where name.hasPrefix("notify-") && name.hasSuffix(".json") {
                 do {
-                    let event = try AIJSON.decode(AIHookObservation.self,
-                        from: store.read(base + ["inbox", name], limit: AILimits.eventBytes))
-                    guard event.filename == name, event.meetingID == meetingID else { throw AIError.mismatch }
+                    // 観測は新規作成でしか書かれないので、読み終えたファイルは読み直さない
+                    let event: AIHookObservation
+                    if let known = hookObservations[name] { event = known } else {
+                        event = try AIJSON.decode(AIHookObservation.self,
+                            from: store.read(base + ["inbox", name], limit: AILimits.eventBytes))
+                        guard event.filename == name, event.meetingID == meetingID else { throw AIError.mismatch }
+                        hookObservations[name] = event
+                    }
                     // 持ち主は identity まで見て決める。`validate` は会議・世代・CLI種別しか比べないので、
                     // 同じCLIで世代が並ぶ2枠があると、Bのイベントで先にAを選び、その後の
                     // identity不一致で捨ててしまう(Claudeの背景処理中フラグが落ちる)。
