@@ -262,7 +262,8 @@ final class MeetingSession {
     var aiPaneCloseTimeout: TimeInterval = 600
     /// 後片付けの判定周期
     var aiPaneClosePollInterval: TimeInterval = 0.5
-    private var aiCleanupTask: Task<Void, Never>?
+    /// 会議ごとの後片付け。次の会議を止めても、前の会議の後片付けは取り消さずに続ける
+    private var aiCleanupTasks: [UUID: Task<Void, Never>] = [:]
     /// 開いている手動シートが持つ枠。抑制も譲りもこの枠だけに効かせる
     private var manualAISheetSlot: Int?
     private(set) var lastScheduleOptions: AIScheduleOptions?
@@ -812,14 +813,20 @@ final class MeetingSession {
         let deadline = Date().addingTimeInterval(max(0, aiPaneCloseTimeout))
         let interval = max(0.05, aiPaneClosePollInterval)
         let log = self.log
-        aiCleanupTask?.cancel()
-        aiCleanupTask = Task { [weak self] in
+        aiCleanupTasks[meetingID]?.cancel()
+        aiCleanupTasks[meetingID] = Task { [weak self] in
             while let self, !Task.isCancelled, Date() < deadline,
                   self.isAIPaneCleanupPending(meetingID: meetingID) {
                 try? await Task.sleep(for: .seconds(interval))
             }
-            guard !Task.isCancelled, let controller = aiStore.records[meetingID]?.controller,
-                  controller.hasOpenPanes else { return }
+            guard !Task.isCancelled else { return }
+            // 後片付けの終わりを会議の終わりにする。返事待ちが残っていても上限を過ぎたら終え、監視をやめて登録簿から外す。
+            // ペインを閉じた後は返事が来ないので、閉じてから終える。済んだタスクは捨てる
+            defer {
+                aiStore.end(meetingID: meetingID)
+                self?.aiCleanupTasks[meetingID] = nil
+            }
+            guard let controller = aiStore.records[meetingID]?.controller, controller.hasOpenPanes else { return }
             // 警告も画面の更新も controller の onChange から流れる。
             let closed = await controller.closePanes()
             log(closed ? "AIのペインを閉じた" : "AIのペインを閉じられない")
@@ -1907,7 +1914,8 @@ final class MeetingSession {
     func setAudioFileForTesting(_ file: AudioFile) { snapshot.audioFile = file; emit() }
     func startInterimSavesForTesting(intervalSeconds: Int) { startInterimSaves(intervalSeconds: intervalSeconds) }
     var submissionTaskForTesting: Task<Void, Never>? { aiTasks[meetingAI?.slot ?? 1] ?? aiTasks.values.first }
-    var paneCleanupTaskForTesting: Task<Void, Never>? { aiCleanupTask }
+    var paneCleanupTaskForTesting: Task<Void, Never>? { aiCleanupTasks[handoff.meetingID] }
+    func paneCleanupTaskForTesting(meetingID: UUID) -> Task<Void, Never>? { aiCleanupTasks[meetingID] }
     func submissionTaskForTesting(slot: Int) -> Task<Void, Never>? { aiTasks[slot] }
     func publishForTesting(tokens: [TimedToken], speakers: [Int?], elapsed: Double,
                            finalCount: Int? = nil, accurateFinalCount: Int? = nil, frozenCount: Int = 0) {

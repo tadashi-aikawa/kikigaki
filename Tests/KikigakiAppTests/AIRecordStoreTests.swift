@@ -128,6 +128,143 @@ extension AppKitTests {
         else { #expect(!FileManager.default.fileExists(atPath: raw.path)) }
         #expect(try AIJSON.decode([AIRegistration].self, from: AIFileStore(root: registry).read(["ai-roots.json"])).isEmpty)
     }
+    @Test func 回収した会議は返事待ちが片付くか上限を過ぎたら終え取消と未回答の確認質問は待たない() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let registry = try testDirectory(); defer { try? FileManager.default.removeItem(at: registry) }
+        let fake = FakeHerdr(), config = ResolvedAIConfig(config: AIConfig(), home: root)
+        var initial: AIRecordStore? = AIRecordStore(directory: registry, makeHerdr: { AIHerdr(run: { try await fake.run($0, $1) }) })
+        /// 依頼を1件送り、会議データを保存した会議を作る
+        func meeting(_ name: String) async throws -> (UUID, AIRequest) {
+            let id = UUID(), markdown = root.appendingPathComponent("\(name).md")
+            let record = try initial!.begin(meetingID: id, markdownURL: markdown, config: config)
+            let request = try record.controller.prepare(lines: ["[12:00:00] A: 会話"], question: "質問", voiceQuestion: "",
+                capturedAt: Date(), cutoff: 1, tail: nil, config: config, helper: root.appendingPathComponent("helper"))
+            try await record.controller.connect(config: config, label: name, executable: URL(fileURLWithPath: "/tmp/fake"), arguments: [])
+            try await record.controller.send(request, config: config)
+            var archive = MeetingArchive(original: .init(startedAt: Date(), duration: 1,
+                utterances: [.init(speaker: 0, start: 0, end: 1, text: "本文")], names: SpeakerNames()), markdownURL: markdown)
+            #expect(initial!.save(&archive, for: id).succeeded)
+            return (id, request)
+        }
+        let (waiting, _) = try await meeting("waiting")
+        let (cancelled, cancelledRequest) = try await meeting("cancelled")
+        try initial!.records[cancelled]!.controller.cancel(cancelledRequest.id)
+        let (clarifying, clarifyingRequest) = try await meeting("clarifying")
+        let question = try AIReceiveEvent(request: clarifyingRequest, kind: .needsInput, recordedAt: Date(), body: "どちらですか",
+                                          reason: "clarification")
+        try AIFileStore(root: root).write(AIJSON.encode(question),
+            to: [".kikigaki-context", clarifying.uuidString, "ai", "inbox", question.filename], replacing: false)
+        initial!.records[clarifying]!.controller.scan()
+        func registered() throws -> Set<UUID> {
+            Set(try AIJSON.decode([AIRegistration].self, from: AIFileStore(root: registry).read(["ai-roots.json"])).map(\.meetingID))
+        }
+        // 取り消した依頼と未回答の確認質問では、会議を回収の対象に残さない
+        #expect(try registered() == [waiting])
+        initial = nil
+        let restored = AIRecordStore(directory: registry, makeHerdr: { throw AIHerdrError.notReady })
+        restored.recoveryTimeout = 0.5; restored.recoveryPollInterval = 0.05
+        restored.recover()
+        #expect(restored.records[waiting]?.controller.isMonitoring == true)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(restored.records[waiting]?.ended == false && restored.records[waiting]?.controller.isMonitoring == true)
+        // 上限を過ぎたら、返事待ちが残っていても終える
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(restored.records[waiting]?.ended == true && restored.records[waiting]?.controller.isMonitoring == false)
+        #expect(try registered().isEmpty)
+    }
+    @Test func 回収した会議は返事が届いたら上限を待たずに終える() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let registry = try testDirectory(); defer { try? FileManager.default.removeItem(at: registry) }
+        let fake = FakeHerdr(), config = ResolvedAIConfig(config: AIConfig(), home: root)
+        var initial: AIRecordStore? = AIRecordStore(directory: registry, makeHerdr: { AIHerdr(run: { try await fake.run($0, $1) }) })
+        let id = UUID(), markdown = root.appendingPathComponent("waiting.md")
+        let record = try initial!.begin(meetingID: id, markdownURL: markdown, config: config)
+        let request = try record.controller.prepare(lines: ["[12:00:00] A: 会話"], question: "質問", voiceQuestion: "",
+            capturedAt: Date(), cutoff: 1, tail: nil, config: config, helper: root.appendingPathComponent("helper"))
+        try await record.controller.connect(config: config, label: "test", executable: URL(fileURLWithPath: "/tmp/fake"), arguments: [])
+        try await record.controller.send(request, config: config)
+        var archive = MeetingArchive(original: .init(startedAt: Date(), duration: 1,
+            utterances: [.init(speaker: 0, start: 0, end: 1, text: "本文")], names: SpeakerNames()), markdownURL: markdown)
+        #expect(initial!.save(&archive, for: id).succeeded)
+        initial = nil
+        let restored = AIRecordStore(directory: registry, makeHerdr: { throw AIHerdrError.notReady })
+        restored.recoveryTimeout = 60; restored.recoveryPollInterval = 0.05
+        restored.recover()
+        #expect(restored.records[id]?.controller.isMonitoring == true)
+        let result = try AIReceiveEvent(request: request, kind: .answered, recordedAt: Date(), body: "再起動の後の回答")
+        try AIFileStore(root: root).write(AIJSON.encode(result), to: [".kikigaki-context", id.uuidString, "ai", "inbox", result.filename],
+                                          replacing: false)
+        restored.records[id]!.controller.scan()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(restored.records[id]?.ended == true && restored.records[id]?.controller.isMonitoring == false)
+        #expect(try String(contentsOf: markdown, encoding: .utf8).contains("再起動の後の回答"))
+    }
+    @Test func 会議を終える直前に届いた返事を取り込み保存できなければ登録に残して再試行で取り込む() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let registry = try testDirectory(); defer { try? FileManager.default.removeItem(at: registry) }
+        let fake = FakeHerdr(), config = ResolvedAIConfig(config: AIConfig(), home: root)
+        let store = AIRecordStore(directory: registry, makeHerdr: { AIHerdr(run: { try await fake.run($0, $1) }) })
+        func registered() throws -> Set<UUID> {
+            Set(try AIJSON.decode([AIRegistration].self, from: AIFileStore(root: registry).read(["ai-roots.json"])).map(\.meetingID))
+        }
+        /// 依頼を1件送って会議データを保存し、走査せずに返事を受信箱へ書く
+        func meeting(_ name: String) async throws -> (UUID, URL) {
+            let id = UUID(), markdown = root.appendingPathComponent("\(name).md")
+            let record = try store.begin(meetingID: id, markdownURL: markdown, config: config)
+            let request = try record.controller.prepare(lines: ["[12:00:00] A: 会話"], question: "質問", voiceQuestion: "",
+                capturedAt: Date(), cutoff: 1, tail: nil, config: config, helper: root.appendingPathComponent("helper"))
+            try await record.controller.connect(config: config, label: name, executable: URL(fileURLWithPath: "/tmp/fake"), arguments: [])
+            try await record.controller.send(request, config: config)
+            var archive = MeetingArchive(original: .init(startedAt: Date(), duration: 1,
+                utterances: [.init(speaker: 0, start: 0, end: 1, text: "本文")], names: SpeakerNames()), markdownURL: markdown)
+            #expect(store.save(&archive, for: id).succeeded)
+            let result = try AIReceiveEvent(request: request, kind: .answered, recordedAt: Date(), body: "\(name)の回答")
+            try AIFileStore(root: root).write(AIJSON.encode(result),
+                to: [".kikigaki-context", id.uuidString, "ai", "inbox", result.filename], replacing: false)
+            return (id, markdown)
+        }
+        // 最後の走査の後に届いた返事は、終える直前の走査で取り込む
+        let (late, lateMarkdown) = try await meeting("late")
+        store.end(meetingID: late)
+        #expect(store.records[late]?.controller.conversation.questions.last?.result?.body == "lateの回答")
+        #expect(try String(contentsOf: lateMarkdown, encoding: .utf8).contains("lateの回答"))
+        #expect(try !registered().contains(late))
+        // 取り込みを保存できなければ、返事待ちが残ったまま終えても登録に残す
+        let (unsaved, unsavedMarkdown) = try await meeting("unsaved")
+        // 会話の状態の保存先をディレクトリへすり替え、受信箱は読めて取り込みの保存だけが失敗する状態を作る
+        let state = root.appendingPathComponent(".kikigaki-context/\(unsaved.uuidString)/ai/state.json")
+        let saved = try Data(contentsOf: state)
+        try FileManager.default.removeItem(at: state)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)
+        try Data("塞ぐ".utf8).write(to: state.appendingPathComponent("block"))
+        store.end(meetingID: unsaved)
+        let record = try #require(store.records[unsaved])
+        #expect(record.ended && record.controller.hasUnsavedIngestion)
+        #expect(record.controller.conversation.questions.last?.isAwaitingResult == true)
+        #expect(try registered().contains(unsaved))
+        // 受信箱を一覧できない走査では、保存の失敗を忘れない
+        let inbox = state.deletingLastPathComponent().appendingPathComponent("inbox")
+        let moved = state.deletingLastPathComponent().appendingPathComponent("inbox-moved")
+        try FileManager.default.moveItem(at: inbox, to: moved)
+        record.controller.scan()
+        #expect(record.controller.hasUnsavedIngestion)
+        try FileManager.default.moveItem(at: moved, to: inbox)
+        // 一覧できても返事のファイルだけを読めない走査でも、保存の失敗を忘れない
+        let requestID = try #require(record.controller.conversation.questions.last?.request.id)
+        let resultFile = inbox.appendingPathComponent(requestID.uuidString + ".result.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: resultFile.path)
+        record.controller.scan()
+        #expect(record.controller.hasUnsavedIngestion)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: resultFile.path)
+        // 保存先が直ったら、「保存を再試行」で取り込んで登録から外す
+        try FileManager.default.removeItem(at: state)
+        try saved.write(to: state)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: state.path)
+        store.retrySaves()
+        #expect(record.controller.conversation.questions.last?.result?.body == "unsavedの回答")
+        #expect(try String(contentsOf: unsavedMarkdown, encoding: .utf8).contains("unsavedの回答"))
+        #expect(try !registered().contains(unsaved))
+    }
     @Test func 壊れた登録簿を上書きせず新規送信を拒否する() throws {
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let bytes = Data("broken".utf8), files = AIFileStore(root: root)

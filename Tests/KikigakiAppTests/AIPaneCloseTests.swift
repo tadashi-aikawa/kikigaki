@@ -33,6 +33,12 @@ extension AppKitTests {
     private func closed(_ fake: FakeHerdr) async -> Bool {
         await fake.commands.contains { $0.prefix(2) == ["workspace", "close"] }
     }
+    /// 後片付けの終わりで会議を終え、受信箱の監視をやめて登録簿から外したか
+    private func ended(_ session: MeetingSession, root: URL) throws -> Bool {
+        let entries = try AIJSON.decode([AIRegistration].self, from: AIFileStore(root: root).read(["ai-roots.json"]))
+        guard let record = session.aiRecord else { return false }
+        return record.ended && !record.controller.isMonitoring && !entries.contains { $0.meetingID == session.aiMeetingID }
+    }
 
     @Test func 返事が届いてからペインを閉じ送信も再表示もできなくする() async throws {
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
@@ -54,6 +60,7 @@ extension AppKitTests {
         #expect(!controller.canSend(slot: 1) && session.snapshot.ai?.canOpenPane == false)
         // 会議の記録はそのまま読める。
         #expect(controller.conversation.questions.last?.result?.body == "確認しました")
+        #expect(try ended(session, root: root))
     }
 
     /// 音声ファイルの仕上げは、保存後でも完了までは送れる。完了してから録音の停止後と同じ後片付けに入る。
@@ -160,6 +167,8 @@ extension AppKitTests {
         // 返答の導線は出さない。記録は残る。
         #expect(session.snapshot.ai?.canAsk == false)
         #expect(session.aiRecord?.controller.conversation.questions.last?.state == .needsInput)
+        // 人が答えていない確認質問が残っていても、会議を終えて回収の対象から外す
+        #expect(try ended(session, root: root))
     }
 
     @Test func 上限を過ぎたら返事待ちでも閉じる() async throws {
@@ -172,6 +181,36 @@ extension AppKitTests {
         await session.paneCleanupTaskForTesting?.value
         #expect(await closed(fake))
         #expect(session.aiRecord?.controller.conversation.questions.last?.isAwaitingResult == true)
+        // 返事待ちのまま上限を過ぎても、ペインを閉じたら返事は来ないので会議を終える
+        #expect(try ended(session, root: root))
+    }
+
+    @Test func 次の会議を止めても前の会議の後片付けは続き返事が届いたら終える() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let fake = FakeHerdr()
+        let session = try session(root, herdr: { try await fake.run($0, $1) })
+        await submit(session)
+        await session.stop()
+        let firstID = session.aiMeetingID
+        let first = try #require(session.aiRecord)
+        let request = try #require(first.controller.conversation.questions.last?.request)
+        // 次の会議もAIへ頼んでから止め、その会議の後片付けを始める
+        session.beginNextMeetingForTesting(recording: true)
+        await submit(session)
+        #expect(session.aiMeetingID != firstID && session.aiRecord?.controller.conversation.questions.count == 1)
+        await session.stop()
+        #expect(session.paneCleanupTaskForTesting != nil)
+        try await Task.sleep(for: .milliseconds(150))
+        // 前の会議はまだ返事待ちなので、終えずに監視を続ける
+        #expect(!first.ended && first.controller.isMonitoring)
+        #expect(session.paneCleanupTaskForTesting(meetingID: firstID) != nil)
+        let event = try AIReceiveEvent(request: request, kind: .answered, recordedAt: Date(), body: "前の会議への返事")
+        try AIFileStore(root: root).write(AIJSON.encode(event), to: [".kikigaki-context", firstID.uuidString,
+            "ai", "inbox", request.id.uuidString + ".result.json"], replacing: false)
+        first.controller.scan()
+        await session.paneCleanupTaskForTesting(meetingID: firstID)?.value
+        #expect(first.ended && !first.controller.isMonitoring)
+        #expect(first.controller.conversation.questions.last?.result?.body == "前の会議への返事")
     }
 
     @Test func 閉じられなければ警告だけ残し保存は成功のままにする() async throws {

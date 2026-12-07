@@ -65,12 +65,13 @@ final class AIRecordStore {
         init(manifest: AIMeetingManifest, controller: AIConversationController, recovered: Bool) {
             self.manifest = manifest; self.controller = controller; self.recovered = recovered
         }
+        /// 会議を終えたか。終えた会議は受信箱を監視せず、届いていない返事をもう取り込まない
+        fileprivate(set) var ended = false
+        /// 再起動で回収する対象か。保存の失敗は終えた後も残す。返事待ちは会議を終えるまで待つ。
+        /// 取り消した依頼の返事と、人が答えていない確認質問は待たない(後片付けと同じ線引き)
         var needsRecovery: Bool {
-            let questions = controller.conversation.questions
-            return hasUnpersistedChanges || controller.minutes.needsRecovery || questions.contains {
-                $0.sendAttemptedAt != nil
-                    && ($0.result == nil || ($0.state == .needsInput && !AIQuestion.isAnswered($0, in: questions)))
-            }
+            hasUnpersistedChanges || controller.minutes.needsRecovery || controller.hasUnsavedIngestion
+                || (!ended && controller.conversation.questions.contains(where: \.isAwaitingResult))
         }
     }
     private(set) var records: [UUID: Record] = [:]
@@ -124,6 +125,7 @@ final class AIRecordStore {
                     bind(record)
                     try controller.watch()
                     changed(record)
+                    endWhenSettled(entry.meetingID)
                 } catch { records[entry.meetingID] = nil; unresolved.append(entry); warnings.append("会議 \(entry.meetingID) の保存先を回収できません") }
             }
             recovering = false
@@ -131,6 +133,29 @@ final class AIRecordStore {
         } catch AIFileError.missing { }
         catch { registryHealthy = false; warnings.append("AI会議の登録簿を読めません") }
         onChange?()
+    }
+    /// 会議を終える。受信箱の監視をやめ、保存の失敗が無ければ登録簿から外す。戻せない。
+    /// 録音を止めた会議は後片付けの終わりに、起動時に回収した会議は返事待ちが片付くか上限を過ぎたときに呼ぶ
+    func end(meetingID: UUID) {
+        guard let record = records[meetingID], !record.ended else { return }
+        record.controller.finish()
+        record.ended = true
+        changed(record)
+    }
+    /// 起動時に回収した会議を終えるまでの上限。録音を止めた会議の後片付けと同じ10分
+    var recoveryTimeout: TimeInterval = 600
+    var recoveryPollInterval: TimeInterval = 2
+    /// 回収した会議の外部CLIは、アプリの終了で閉じないので返事を書き続けられる。返事待ちの間だけ待ってから終える
+    private func endWhenSettled(_ meetingID: UUID) {
+        let deadline = Date().addingTimeInterval(max(0, recoveryTimeout))
+        let interval = max(0.05, recoveryPollInterval)
+        Task { [weak self] in
+            while let self, Date() < deadline,
+                  self.records[meetingID]?.controller.conversation.questions.contains(where: \.isAwaitingResult) == true {
+                try? await Task.sleep(for: .seconds(interval))
+            }
+            self?.end(meetingID: meetingID)
+        }
     }
     func begin(meetingID: UUID, markdownURL: URL, config: ResolvedAIConfig) throws -> Record {
         try begin(meetingID: meetingID, markdownURL: markdownURL, profiles: [config])
@@ -190,7 +215,8 @@ final class AIRecordStore {
     func retrySaves() {
         for record in records.values {
             record.controller.minutes.retrySelection()
-            record.controller.scan()
+            // 終えた会議は新しい返事を取り込まない。保存の失敗で回収に残る会議だけ、保存し直すために走査する
+            if !record.ended || record.needsRecovery { record.controller.scan() }
         }
         for record in records.values where record.hasUnpersistedChanges {
             if record.archive == nil {

@@ -83,6 +83,23 @@ final class AIConversationController {
     /// 一覧の後に保存されたファイルは次の走査で拾う。一覧できなかった走査と走査の外ではnilで、1つずつ開く
     private var inboxNames: Set<String>?
     private func inInbox(_ name: String) -> Bool { inboxNames?.contains(name) ?? true }
+    /// 受信箱から読んだのに取り込みを保存できなかったイベント。会議の記録に入るまで覚える
+    private enum UnsavedEvent: Hashable { case result(UUID), alert(UUID), resolution(UUID) }
+    private var unsavedEvents: Set<UnsavedEvent> = []
+    /// 受信箱から読んだ返事・アラート・確認の返答の取り込みを保存できていないか。
+    /// 会議を終えた後も、保存し直すまで再起動での回収に残す。読み直せたかではなく、会議の記録に入ったかで消す
+    var hasUnsavedIngestion: Bool { !unsavedEvents.isEmpty }
+    /// 会議の記録に入ったイベントを忘れる
+    private func forgetSavedEvents() {
+        unsavedEvents = unsavedEvents.filter { event in
+            switch event {
+            case .result(let id): conversation.questions.first { $0.request.id == id }?.result == nil
+            case .alert(let id): conversation.questions.first { $0.request.id == id }?.alert == nil
+            // 手で返答済みにした確認質問は、声の返答をもう取り込まないので忘れる
+            case .resolution(let id): conversation.questions.first { $0.request.id == id }?.resolution == nil
+            }
+        }
+    }
     /// 既定のチャネル。プロファイル未指定の呼び出しと旧requestの帰属先
     private(set) var defaultSlot = 1
 
@@ -271,7 +288,8 @@ final class AIConversationController {
     var appendixReadinessTimeout: TimeInterval = 30
     /// resultとpromptのawaitが前後しても、送信終了後に保存済みの未反映一覧を確認する。
     private func resendAppendices() {
-        guard allowsSending, !discarded else { return }
+        // 終えた会議からは送らない。送っても、その返事を監視も回収もしない
+        guard allowsSending, !discarded, !finished else { return }
         for question in conversation.questions where !question.unreflectedAppendices.isEmpty {
             let slot = slot(of: question.request)
             guard let channel = channels[slot], !closedSlots.contains(slot), !channel.isSending,
@@ -284,7 +302,8 @@ final class AIConversationController {
                     if channel.connection != nil { try await waitUntilReady(channel, timeout: appendixReadinessTimeout) }
                     preparingAppendixRetry = slot
                     defer { preparingAppendixRetry = nil }
-                    guard !discarded, !closedSlots.contains(slot), canSend(slot: slot),
+                    // 入力準備を待つ間に会議を終えたら送らない
+                    guard !discarded, !finished, !closedSlots.contains(slot), canSend(slot: slot),
                           let latest = conversation.questions.first(where: { $0.request.id == question.request.id }) else { return }
                     // 話者名の割当を同梱すると内蔵節が問いの末尾に付く。分ける大きさはその分を差し引いて決める。
                     let identification = config.identifySpeakers ? speakerIdentification?() : nil
@@ -416,6 +435,17 @@ final class AIConversationController {
         monitor?.stop(); monitor = nil
     }
 
+    /// 会議を終えた。追記の送り直しをしない
+    private(set) var finished = false
+    /// 会議を終える。最後に1回走査してから受信箱の監視をやめる。改名やアラートの確認など、記録への書き込みは続けられる。戻せない。
+    /// 最後の走査は、前の走査の後に監視の通知より先に保存された返事を拾う。走査の最中に届いた返事は、取り込むとは限らない
+    func finish() {
+        finished = true
+        scan()
+        monitor?.stop(); monitor = nil
+    }
+    var isMonitoring: Bool { monitor != nil }
+
     func connect(config: ResolvedAIConfig, label: String, executable: URL, arguments: [String], readinessTimeout: TimeInterval = 30) async throws {
         guard readinessTimeout.isFinite, readinessTimeout > 0 else { throw AIProcessError.invalidInput }
         let channel = try channel(config.slot)
@@ -486,7 +516,7 @@ final class AIConversationController {
     func send(_ supplied: AIRequest, config: ResolvedAIConfig, forwarding: (UUID, [Int])? = nil,
               willBeginSending: (() throws -> Void)? = nil, didBeginSending: ((Date) -> Void)? = nil) async throws {
         let channel = try channel(config.slot)
-        guard allowsSending, !channel.isSending, !channel.connecting, channel.inputAttempted, channel.configuration == config,
+        guard allowsSending, !finished, !channel.isSending, !channel.connecting, channel.inputAttempted, channel.configuration == config,
               let stored = conversation.questions.first(where: { $0.request.id == supplied.id }), stored.request == supplied,
               stored.state == .prepared, supplied.envelope.participant.sessionGeneration == channel.generation,
               slot(of: supplied) == config.slot else { throw AIHerdrError.notReady }
@@ -499,6 +529,8 @@ final class AIConversationController {
         do {
             try await herdr.prompt(target, text: text, submitKeys: config.submitKeys) { @MainActor [self] in
                 // 最後の生存確認中の取消まで反映し、prompt直前に送信試行を保存する。
+                // 接続の確認を待つ間に会議を終えたら送らない。その返事は監視も回収もしない
+                guard !finished else { throw AIHerdrError.notReady }
                 try willBeginSending?()
                 let sentAt = Date()
                 var next = conversation
@@ -680,6 +712,7 @@ final class AIConversationController {
         let oldBackground = channels.mapValues { $0.hookBackgroundRunning }
         invalidInboxFiles = []
         scanWarning = nil
+        let oldUnsaved = hasUnsavedIngestion
         inboxNames = (try? files.directory(base + ["inbox"], create: false))
             .flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) }.map(Set.init)
         defer { inboxNames = nil }
@@ -748,16 +781,21 @@ final class AIConversationController {
                 for (slot, history) in acknowledged { channels[slot]?.history = history }
                 for slot in resolved { channels[slot]?.warning = nil }
                 for notice in notify { onResult?(notice) }
-            } catch { scanWarning = "返事の取り込み状態を保存できません" }
+            } catch {
+                scanWarning = "返事の取り込み状態を保存できません"
+                for event in events where event.kind != .accept { unsavedEvents.insert(.result(event.requestID)) }
+            }
         }
         let oldReports = progressReports
         scanResolutions()
         scanEditing()
+        forgetSavedEvents()
         let returns = Dictionary(uniqueKeysWithValues: conversation.questions.map { ($0.request.id, isReturnUnconfirmed($0)) })
         let returnChanged = returns != lastScanReturnStatus
         lastScanReturnStatus = returns
+        // 保存の失敗を覚えた・忘れたときも知らせ、登録簿の回収の条件を書き直させる
         if changed || returnChanged || oldReports != progressReports || oldWarning != warning || oldInvalid != invalidInboxFiles
-            || oldBackground != channels.mapValues({ $0.hookBackgroundRunning }) {
+            || oldBackground != channels.mapValues({ $0.hookBackgroundRunning }) || oldUnsaved != hasUnsavedIngestion {
             onChange?()
         }
         resendAppendices()
@@ -773,6 +811,7 @@ final class AIConversationController {
     private func scanResolutions() {
         var next = conversation
         var changed = false
+        var received: [UUID] = []
         // 声の返答を取り込み済みの確認質問は読み直さない。手で返答済みの問いは、届いた返答の食い違いを従来どおり警告する
         for target in conversation.questions where target.result?.kind == .needsInput && target.resolution?.source != .voice {
             let name = "\(target.request.id.uuidString).resolve.json"
@@ -782,13 +821,16 @@ final class AIConversationController {
                 let raw = try AIJSON.decode(AIResolutionEvent.self, from: bytes)
                 guard let sender = conversation.questions.first(where: { $0.request.id == raw.requestID }) else { throw AIError.mismatch }
                 let event = try AIInbox.decodeResolution(bytes, filename: name, for: sender.request)
-                if try next.receive(event) { changed = true }
+                if try next.receive(event) { changed = true; received.append(target.request.id) }
             } catch AIFileError.missing { continue }
             catch { invalidInboxFiles.append(name); scanWarning = "確認の返答済みイベントを検証できません" }
         }
         if changed {
             do { try commit(next); onChange?() }
-            catch { scanWarning = "確認の返答済み状態を保存できません" }
+            catch {
+                scanWarning = "確認の返答済み状態を保存できません"
+                for id in received { unsavedEvents.insert(.resolution(id)) }
+            }
         }
     }
 
@@ -802,9 +844,10 @@ final class AIConversationController {
         let now = Date()
         for q in conversation.questions where q.sendAttemptedAt != nil && q.alert == nil {
             let name = AIAlertEvent.filename(requestID: q.request.id)
-            // 返事待ちの依頼は一覧に頼らず直接読む。一覧の途中で保存されたアラートを取りこぼして返事だけ取り込むと、
-            // 「返事より前に保存されたアラートは返事と同じ走査で拾う」順序が崩れる
-            guard q.result == nil || inInbox(name) else { continue }
+            // この走査で返事を取り込む依頼は、一覧に頼らず直接読む。一覧の途中で保存されたアラートを取りこぼして返事だけ取り込むと、
+            // 「返事より前に保存されたアラートは返事と同じ走査で拾う」順序が崩れる。返事が一覧に無い依頼は、次の走査で返事と一緒に読む
+            let replying = q.result == nil && inInbox(q.request.id.uuidString + ".result.json")
+            guard replying || inInbox(name) else { continue }
             do {
                 let bytes = try files.read(base + ["inbox", name], limit: AILimits.eventBytes)
                 let event = try AIInbox.decodeAlert(bytes, filename: name, for: q.request)
@@ -827,7 +870,11 @@ final class AIConversationController {
             }
             for (alert, request) in alerts { onAlert?(alert, request) }
             return []
-        } catch { scanWarning = "アラートの取り込み状態を保存できません"; return Set(received) }
+        } catch {
+            scanWarning = "アラートの取り込み状態を保存できません"
+            for id in received { unsavedEvents.insert(.alert(id)) }
+            return Set(received)
+        }
     }
 
     /// 人が「確認した」をクリックしたアラートを確認済みにする。停止後の会議でも記録とMarkdownへ残す。
@@ -854,7 +901,8 @@ final class AIConversationController {
             // ステージごとに1ファイル。片方が壊れていても、もう片方の申告は読める。
             for phase in AIProgressEvent.Phase.allCases {
                 let name = AIProgressEvent.filename(requestID: q.request.id, phase: phase)
-                guard inInbox(name) else { continue }
+                // 返事を取り込んだ依頼は、到達を固定する前に一覧に頼らず直接読む。一覧の途中で保存された申告を取りこぼしたまま固定しない
+                guard q.result != nil || inInbox(name) else { continue }
                 do {
                     let bytes = try files.read(base + ["inbox", name], limit: AILimits.eventBytes)
                     let event = try AIInbox.decodeProgress(bytes, filename: name, for: q.request)
