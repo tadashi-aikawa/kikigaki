@@ -12,8 +12,10 @@ enum TranscriptTypography {
         guard scale != 1 else { return source }
         let result = NSMutableAttributedString(attributedString: source)
         source.enumerateAttribute(.font, in: NSRange(location: 0, length: source.length)) { value, range, _ in
-            guard let font = value as? NSFont else { return }
-            result.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale)!, range: range)
+            // 掛けたフォントを得られないときは、落とさずに元の大きさのまま出す
+            guard let font = value as? NSFont,
+                  let scaledFont = NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale) else { return }
+            result.addAttribute(.font, value: scaledFont, range: range)
         }
         return result
     }

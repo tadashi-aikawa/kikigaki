@@ -302,7 +302,7 @@ final class AIReplacementPair: HoverButton {
         draw("+", correct, after: true, in: after, mark: decided ? Washi.muted : Washi.replacementAfterMark)
     }
     private func draw(_ sign: String, _ string: String, after: Bool, in rect: NSRect, mark: NSColor) {
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 12 * scale, weight: .regular),
+        let attributes: [NSAttributedString.Key: Any] = [.font: Washi.monospacedFont(ofSize: 12 * scale),
                                                          .foregroundColor: mark]
         let size = (sign as NSString).size(withAttributes: attributes)
         (sign as NSString).draw(at: NSPoint(x: (markWidth - size.width) / 2, y: rect.minY + (lineHeight - size.height) / 2),

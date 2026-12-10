@@ -74,4 +74,18 @@ enum Washi {
         label.textColor = color
         return label
     }
+    /// 等幅のシステムフォント。`NSFont.monospacedSystemFont(ofSize:weight:)` は使わない。
+    /// そのAPIは、描き直しを繰り返すとまれにnilを返す。macOS 26.7.3で、辞書の提案30件の一覧を描き直し続けると、
+    /// 約9千回目の呼び出しでnilが返り、属性辞書の測定がCoreTextの例外で落ちた。v0.27.1のクラッシュと同じスタック。
+    /// 1つのスレッドで取得だけを繰り返しても再現せず、nilになる条件は分かっていない。
+    /// 戻り値は非Optionalとして受けるので、nilが返っても検査されずに属性辞書へ入る。
+    /// 記述子からならOptionalで受け取れるので、得られないときは同じ大きさと太さのシステムフォントで代える。
+    /// 記述子からの取得もまれに失敗する。同じ描き直しの約108万回で35回あった。
+    /// 代えたときは等幅でなくなり、コードの字揃えとタブ幅は崩れる。落ちるよりはよい
+    static func monospacedFont(ofSize size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        let system = NSFont.systemFont(ofSize: size, weight: weight)
+        guard let descriptor = system.fontDescriptor.withDesign(.monospaced),
+              let font = NSFont(descriptor: descriptor, size: size) else { return system }
+        return font
+    }
 }

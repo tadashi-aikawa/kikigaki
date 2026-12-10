@@ -231,12 +231,12 @@ enum MarkdownBodyRenderer {
                   color: NSColor = Washi.ink, code: Bool = false) {
             paragraph.textBlocks = enclosing + paragraph.textBlocks
             var attributes: [NSAttributedString.Key: Any] = [
-                .font: code ? NSFont.monospacedSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight),
+                .font: code ? Washi.monospacedFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight),
                 .foregroundColor: color, .paragraphStyle: paragraph
             ]
             for run in runs {
                 let font = run.isCode || code
-                    ? NSFont.monospacedSystemFont(ofSize: run.isCode ? max(13, size * 0.85) : size, weight: run.style.contains(.strong) ? .semibold : weight)
+                    ? Washi.monospacedFont(ofSize: run.isCode ? max(13, size * 0.85) : size, weight: run.style.contains(.strong) ? .semibold : weight)
                     : NSFont.systemFont(ofSize: size, weight: run.style.contains(.strong) ? .semibold : weight)
                 var current = attributes
                 current[.font] = font
@@ -325,7 +325,7 @@ enum MarkdownBodyRenderer {
                 style.headIndent = 16
                 style.lineSpacing = 2
                 style.tabStops = []
-                style.defaultTabInterval = ("    " as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)]).width
+                style.defaultTabInterval = ("    " as NSString).size(withAttributes: [.font: Washi.monospacedFont(ofSize: 13)]).width
                 append([.init(text)], paragraph: style, size: 13, code: true)
             case .table(let model):
                 let table = NSTextTable()
