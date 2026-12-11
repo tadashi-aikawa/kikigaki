@@ -199,12 +199,24 @@ extension AppKitTests {
             let rect = manager.boundingRect(forGlyphRange: NSRange(location: index, length: 1), in: container)
             return body.convert(NSPoint(x: rect.midX + body.textContainerOrigin.x, y: rect.midY + body.textContainerOrigin.y), to: nil)
         }
+        /// 吹き出しは待ちのタイマーと確かめ直しのタイマーが出す。全件を流すCIではタイマーが遅れるので、決まった秒数でなく出るまで待つ。
+        /// - start: 語に載せた時点。待ちが明ける前に見つけたら失敗にする。前の行の待ちを引き継いだ表示を拾うため。
+        ///   見つけるのは10msごとなので、明ける直前に出たものは拾えないことがある
+        /// - 期限: 載せてから3秒。過ぎてから出たものも失敗にする
+        func waitUntilShown(_ text: String, since start: ContinuousClock.Instant,
+                            sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            let limit = Duration.seconds(3)
+            while hover.shownText != text, ContinuousClock.now - start < limit { try await Task.sleep(for: .milliseconds(10)) }
+            let elapsed = ContinuousClock.now - start
+            #expect(hover.shownText == text && elapsed < limit, "\(elapsed)", sourceLocation: sourceLocation)
+            #expect(elapsed >= .seconds(HoverNotePanel.delay - 0.01), "\(elapsed)", sourceLocation: sourceLocation)
+        }
 
         let mouse = try point(in: bodies[0], atCharacter: 2)
         hover.mouseLocationForTesting = mouse
+        var start = ContinuousClock.now
         hover.track(bodies[0])
-        try await Task.sleep(for: .seconds(HoverNotePanel.delay + 0.1))
-        #expect(hover.shownText == "元の文字: 聞き書き")
+        try await waitUntilShown("元の文字: 聞き書き", since: start)
 
         // 行が入れ替わって、マウスを動かさないまま下の行の置き換えが同じ位置に来た
         let frames = (rows[0].frame, rows[1].frame)
@@ -212,11 +224,11 @@ extension AppKitTests {
         rows[1].frame = NSRect(x: 0, y: frames.0.minY, width: 420, height: frames.1.height)
         content.layoutSubtreeIfNeeded()
         hover.mouseLocationForTesting = try point(in: bodies[1], atCharacter: 2)
+        start = .now
         hover.recheck()
         #expect(hover.isTracking(bodies[1]))
         #expect(hover.shownText == nil)
-        try await Task.sleep(for: .seconds(HoverNotePanel.delay + 0.1))
-        #expect(hover.shownText == "元の文字: ハッシュアップ")
+        try await waitUntilShown("元の文字: ハッシュアップ", since: start)
 
         // 追っていた行がウィンドウから外れ、元の文字が同じ別の行が同じ位置に来た。前の表示と待ちは引き継がない
         let third = TranscriptRow()
@@ -229,11 +241,11 @@ extension AppKitTests {
         content.layoutSubtreeIfNeeded()
         let thirdBody = try #require(third.content.subviews.compactMap { $0 as? TranscriptBodyText }.first)
         hover.mouseLocationForTesting = try point(in: thirdBody, atCharacter: 2)
+        start = .now
         hover.recheck()
         #expect(hover.isTracking(thirdBody))
         #expect(hover.shownText == nil)
-        try await Task.sleep(for: .seconds(HoverNotePanel.delay + 0.1))
-        #expect(hover.shownText == "元の文字: ハッシュアップ")
+        try await waitUntilShown("元の文字: ハッシュアップ", since: start)
 
         // ウィンドウの外へ出たら追うのをやめる
         hover.mouseLocationForTesting = NSPoint(x: -50, y: -50)
