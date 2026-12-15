@@ -270,8 +270,7 @@ final class MeetingSession {
     private var scheduleDrafts: [Int: AIScheduleSheet.Draft] = [:]
     func updateScheduleDraft(_ value: AIScheduleSheet.Draft, slot: Int) { scheduleDrafts[slot] = value }
     func scheduleDraft(for profile: ResolvedAIConfig) -> AIScheduleSheet.Draft {
-        scheduleDrafts[profile.slot] ?? .init(prompt: profile.scheduledPrompt, minutes: profile.autoIntervalMinutes,
-                                             workAllowed: profile.allowWork)
+        scheduleDrafts[profile.slot] ?? .initial(for: profile)
     }
     private enum AIPhase { case confirmationWait, preparingAndSending }
     private var aiPhases: [Int: AIPhase] = [:]
@@ -2163,7 +2162,7 @@ extension MeetingSession {
             guard let configured = meetingAIProfiles.first(where: \.autoStart) else { return }
             profile = configured; prompt = configured.scheduledPrompt
             interval = Double(configured.autoIntervalMinutes) * 60
-            workAllowed = configured.allowWork; sendFinal = true
+            workAllowed = configured.allowWork; sendFinal = configured.sendFinal
         }
         do {
             // replayの秒指定は分の指定より優先する。実行時間に収めるための上書きのため。

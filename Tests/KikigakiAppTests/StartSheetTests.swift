@@ -128,6 +128,35 @@ extension AppKitTests {
         try capture("a-full", sheet)
     }
 
+    @Test func 最後の1回は宛先ごとに変更でき次の会議では設定に戻る() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let destinations = try profiles(root, toml: """
+        sendFinal = false
+        [[ai]]
+        name = "ボード"
+        board = "## ボード"
+        boardLocation = "ここに作成"
+        autoStart = true
+        [[ai]]
+        name = "議事録"
+        initialPrompt = "議事録を更新"
+        sendFinal = true
+        """)
+        func makeSheet() -> StartSheet {
+            StartSheet(profiles: destinations, diarizationEnabled: true, exclusion: AudioExclusion())
+        }
+        let sheet = makeSheet()
+        #expect(sheet.final.state == .off && sheet.options?.schedule?.sendFinal == false)
+        sheet.final.state = .on
+        sheet.destination.selectItem(withTag: 2); sheet.destinationChanged()
+        #expect(sheet.final.state == .on)
+        sheet.final.state = .off
+        sheet.destination.selectItem(withTag: 1); sheet.destinationChanged()
+        #expect(sheet.options?.schedule?.sendFinal == true)
+        #expect(makeSheet().final.state == .off)
+    }
+
     @Test func autoStartが無ければ送らないが既定で詳細を無効表示する() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
@@ -843,6 +872,32 @@ extension AppKitTests {
 
 extension AppKitTests {
 @Suite(.timeLimit(.minutes(1))) @MainActor struct StartSheetScheduleTests {
+    @Test func ボードのautoStartで最後の1回を外すと未送信の行があっても停止時に送らない() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let fake = FakeHerdr()
+        let store = AIRecordStore(directory: root, makeHerdr: { AIHerdr(run: { try await fake.run($0, $1) }) })
+        let config = try ResolvedConfig(config: ConfigLoader.parse(toml: """
+        sendFinal = true
+        [[ai]]
+        command = "/bin/echo"
+        cwd = "\(root.path)"
+        board = "## ボード"
+        boardLocation = "ここに作成"
+        autoStart = true
+        sendFinal = false
+        """), home: root)
+        let session = MeetingSession(testingRecordingAt: root.appendingPathComponent("meeting.md"),
+                                     config: config, aiStore: store, recordedSamples: 16_000)
+        session.automaticHelper = URL(fileURLWithPath: "/bin/echo")
+        session.startAutomaticSchedule()
+        #expect(session.snapshot.aiSchedule.active && session.lastScheduleOptions?.sendFinal == false)
+        #expect(session.submitTyped("最後に決まったこと"))
+        await session.stop()
+        await session.submissionTaskForTesting?.value
+        #expect(session.snapshot.saved && !session.snapshot.aiSchedule.active)
+        #expect(session.aiRecord == nil)
+    }
+
     /// 開始シートの値で自動送信を始める。設定の `autoStart` は使わない。
     @Test func シートの宛先と依頼で自動送信を始める() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)

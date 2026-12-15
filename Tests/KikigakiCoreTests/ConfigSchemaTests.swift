@@ -62,6 +62,8 @@ import Testing
         #expect(ai["allowWork"]?["default"] as? Bool == profile.allowWork)
         #expect(ai["identifySpeakers"]?["default"] as? Bool == profile.identifySpeakers)
         #expect(ai["autoStart"]?["default"] as? Bool == profile.autoStart)
+        #expect(top["sendFinal"]?["default"] as? Bool == profile.sendFinal)
+        #expect(ai["sendFinal"]?["default"] == nil)
         // 未指定はトップレベルを継承するため、固定の既定配列を補完で挿入しない。
         #expect(profile.autoSendPhrases == nil)
         #expect(ai["autoSendPhrases"]?["default"] == nil)

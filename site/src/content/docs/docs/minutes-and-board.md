@@ -84,6 +84,8 @@ autoStart = true
 autoIntervalMinutes = 1
 ```
 
+ボードを録音中だけ更新するには、上の `[[ai]]` に `sendFinal = false` を加えます。ほかの宛先の設定は変わりません。
+
 議事録のパスを指定しない会議では、`boardLocation` で書き先をAIエージェントに伝えます[^board]。
 
 ### 読む

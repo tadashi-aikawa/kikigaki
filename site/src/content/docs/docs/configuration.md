@@ -16,7 +16,7 @@ description: config.toml に書ける設定と、画面で選ぶもの
     - 動き: ファイルが無ければ、補完用の1行を先頭に入れた雛形を作ってから開きます。雛形の項目はすべてコメントで、そのままなら既定値と同じです
     - 例外: 設定ファイルがシンボリックリンクで、リンク先が無いときは作らずに知らせます
 - 書き換えたら、メニューバーのメニューの「設定を再読込」で読み直します
-    - 反映: AIエージェントの設定と `autoSendPhrases` は会議の開始時に決まります。次の会議から効きます
+    - 反映: AIエージェントの設定と共通の `autoSendPhrases`・`sendFinal` は会議の開始時に決まります。次の会議から効きます
 - 書式や値が正しくないと、読み直しを止めて理由を表示します
 - 開始シートや画面で決めた値は、設定ファイルへ書き戻しません
 - 表のキー名の下の「v0.23.0 から」は、そのキーをこのページの書き方で使える最初のバージョンです
@@ -57,6 +57,8 @@ saveRecording = false
 measureAudioLevels = false
 # 話者名の候補に使う、議事録の先頭の参加者のキー。既定: participants
 participantsKey = "participants"
+# 録音停止時に最後の1回を送るか。既定: true
+sendFinal = true
 # 声で会議の手動宛先へ送信する合図。省略時も有効。[]で無効
 autoSendPhrases = ["アバンティ", "アヴァンティ"]
 # どのアプリを使っていても、会議の手動宛先へ送るキー。既定: 未割り当て
@@ -111,6 +113,7 @@ autoSendPhrases = ["アバンティ", "アヴァンティ"]
 | `saveRecording`<span class="since">v0.1.0 から</span> | `false` | `true` で、録音WAVをMarkdownと同じ名前で並べて残す。停止後に発言ごとの音声を聞ける |
 | `measureAudioLevels`<span class="since">v0.6.0 から</span> | `false` | `true` で、発話ごとの音量と小音量の候補を画面に出し、`.levels.json` とMarkdown末尾の表に残す。音量を調べるための表示。次の会議から効く |
 | `participantsKey`<span class="since">v0.14.0 から</span> | `participants` | 話者名の候補に「参加者」として出す名前を、議事録の先頭のどのキーから読むか。`attendees` などに変えられる。空白・`:`・`#`・`,`・引用符・括弧を含む名前、空文字、`-` で始まる名前は設定エラー |
+| `sendFinal`<span class="since">v0.28.0 から</span> | `true` | 自動送信の「録音停止時に最後の1回を送る」の共通の初期値。すべてのテーブルより前に書く |
 | `autoSendPhrases`<span class="since">v0.15.0 から</span> | `["アバンティ", "アヴァンティ"]` | プロファイルで合図を指定しない場合に使う共通の合図。`[]` で無効。文字列の配列で最大20個、1個64文字まで。空白や記号を除き、かなを揃えた後の空と重複は設定エラー。次の会議から効く |
 | `manualSendHotkey`<span class="since">v0.16.0 から</span> | 未割り当て | ほかのアプリを使っている間も、会議の手動宛先へ下書きを送るキー。`"cmd+shift+space"` のように `+` でつなぐ。修飾は `ctrl` `alt` `shift` `cmd`。`ctrl` `alt` `cmd` のどれかが要り、F1〜F20だけは単独で使える。キーは英数字・`space`・`enter`・`tab`・`escape`・`f1`〜`f20`。空文字は未割り当て。「設定を再読込」ですぐ効く。使い方は [グローバルキーで送る](../ai-participant/#グローバルキーで送る) |
 | `screenCaptureHotkey`<span class="since">v0.23.0 から</span> | 未割り当て | ほかのアプリを使っている間も、録音中・一時停止中の画面の記録を止める・始めるキー。書き方は `manualSendHotkey` と同じ。ほかのグローバルキーと同じキーは設定エラー。「設定を再読込」ですぐ効く。使い方は [キーで止める・始める](../recording/#キーで止める始める) |
@@ -213,6 +216,7 @@ claude = ["ctrl+x", "ctrl+s"]
 | `autoStart`<span class="since">v0.4.0 から</span> | `false` | `true` で、録音開始シートの自動送信の宛先の既定にする。全宛先で1つまで。`board` の無い宛先では `initialPrompt` が必要 |
 | `initialPrompt`<span class="since">v0.15.0 から</span> | 空 | 手動・自動実行シートと録音開始シートのプロンプトの初期値。32 KiBまで |
 | `autoIntervalMinutes`<span class="since">v0.4.0 から</span> | `3` | 自動送信の間隔。1〜120分。シートの選択肢に無い値も、その値で選べるようになる |
+| `sendFinal`<span class="since">v0.28.0 から</span> | 共通の設定を使う | この宛先の「録音停止時に最後の1回を送る」の初期値。`false` で録音中だけ自動送信する。シートでの変更はその会議だけに効く |
 
 ### 声の合図
 

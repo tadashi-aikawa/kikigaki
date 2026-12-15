@@ -8,7 +8,12 @@ final class AIScheduleSheet: NSObject, NSTextViewDelegate {
         var prompt: String
         var minutes: Int
         var workAllowed: Bool
-        var sendFinal: Bool = true
+        var sendFinal: Bool
+
+        static func initial(for profile: ResolvedAIConfig) -> Self {
+            .init(prompt: profile.scheduledPrompt, minutes: profile.autoIntervalMinutes,
+                  workAllowed: profile.allowWork, sendFinal: profile.sendFinal)
+        }
     }
     let window: NSWindow
     var onStart: ((AIScheduleOptions) -> Void)?

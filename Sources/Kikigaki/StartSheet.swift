@@ -715,14 +715,6 @@ final class StartSheet: NSObject, NSTextViewDelegate {
     /// 閉じた宛先ポップアップに出ている1行。
     var destinationTitle: String { (destination.cell as? NSPopUpButtonCell)?.menuItem?.title ?? "" }
 
-    private func draft(for slot: Int) -> AIScheduleSheet.Draft {
-        if let saved = drafts[slot] { return saved }
-        guard let profile = profiles.first(where: { $0.slot == slot }) else {
-            return .init(prompt: "", minutes: 3, workAllowed: true)
-        }
-        return .init(prompt: profile.scheduledPrompt, minutes: profile.autoIntervalMinutes,
-                     workAllowed: profile.allowWork, sendFinal: true)
-    }
     private var currentDraft: AIScheduleSheet.Draft {
         .init(prompt: editor.string, minutes: interval.selectedTag(),
               workAllowed: work.state == .on, sendFinal: final.state == .on)
@@ -740,7 +732,7 @@ final class StartSheet: NSObject, NSTextViewDelegate {
             refreshPromptState(); refreshDestinationTitle(); return
         }
         detailsSlot = slot
-        let draft = draft(for: slot)
+        let draft = drafts[slot] ?? .initial(for: profile)
         editor.isEditable = profile.board == nil
         cwdLabel.stringValue = Self.shortPath(profile.cwd)
         editor.unmarkText(); editor.string = draft.prompt

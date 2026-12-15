@@ -70,6 +70,7 @@ extension AppKitTests {
         name = "議事録"
         initialPrompt = "議事録を更新"
         autoIntervalMinutes = 7
+        sendFinal = false
         [[ai]]
         name = "相談"
         initialPrompt = "疑問点を列挙"
@@ -92,11 +93,13 @@ extension AppKitTests {
         let interval = try #require(views.compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "送信間隔" })
         let start = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "開始" })
         #expect(sheet.draft.prompt == "議事録を更新" && sheet.draft.minutes == 7)
+        #expect(!sheet.draft.sendFinal)
         editor.string = "担当者も記録"; sheet.textDidChange(Notification(name: NSText.didChangeNotification))
         interval.selectItem(withTag: 5)
         interval.sendAction(interval.action, to: interval.target)
         select(profiles[1])
         #expect(editor.string == "疑問点を列挙" && sheet.draft.minutes == 11)
+        #expect(sheet.draft.sendFinal)
         #expect(start.isEnabled)
         select(profiles[0])
         #expect(editor.string == "担当者も記録" && sheet.draft.minutes == 5)
@@ -113,6 +116,7 @@ extension AppKitTests {
         close.performClick(nil)
         let reopened = AIScheduleSheet(session: session, profile: profiles[0])
         #expect(reopened.draft.prompt.isEmpty && reopened.draft.minutes == 5)
+        #expect(!reopened.draft.sendFinal)
         // session側の宛先だけが先に切り替わる経路。表示中のAの下書きはBへ誤保存しない。
         session.selectAIProfile(slot: profiles[1].slot, forSchedule: true)
         reopened.onDestination?(profiles[1].slot)

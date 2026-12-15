@@ -28,6 +28,11 @@
       "pattern": "^(?!-)[^\\s:#\"'\\[\\]{},]+$",
       "default": "participants"
     },
+    "sendFinal": {
+      "type": "boolean",
+      "description": "自動送信で「録音停止時に最後の1回を送る」の初期値を決める。宛先ごとに変更できる。\n\n任意 · 既定: `true`",
+      "default": true
+    },
     "autoSendPhrases": {
       "description": "プロファイルで未指定の場合に使う共通の声の合図。空配列で無効。最大20個、各64文字まで。かな・記号の正規化後の空と重複はアプリで検証する。\n\n任意 · 既定: `[\"アバンティ\",\"アヴァンティ\"]`",
       "type": "array",
@@ -202,6 +207,10 @@
             "description": "送信に置換辞書の提案を同梱する。提案はその会議にだけ当て、書き起こしウィンドウで「登録」したものだけを辞書ファイルへ書く。\n\n任意 · 既定: `false`",
             "type": "boolean",
             "default": false
+          },
+          "sendFinal": {
+            "type": "boolean",
+            "description": "この宛先の「録音停止時に最後の1回を送る」の初期値。false にすると録音中だけ自動送信する。\n\n任意 · 既定: トップレベルの sendFinal を使う"
           },
           "autoStart": {
             "description": "録音開始シートの自動送信の宛先の既定にする。全宛先で1つまで。boardが無い場合は空でないinitialPromptが必要。\n\n任意 · 既定: `false`",

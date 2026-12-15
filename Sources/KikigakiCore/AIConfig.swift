@@ -55,6 +55,8 @@ public struct AIConfig: Codable, Equatable, Sendable {
     public var autoIntervalMinutes: Int?
     /// 録音開始で自動送信を始める。配列全体で1つまで
     public var autoStart: Bool?
+    /// nilならトップレベルの設定を引き継ぐ。
+    public var sendFinal: Bool?
     /// 手動宛先の間に効く声の合図。nilは共通設定、空配列は無効。
     public var autoSendPhrases: [String]?
 
@@ -66,7 +68,8 @@ public struct AIConfig: Codable, Equatable, Sendable {
                 initialPrompt: String? = nil, autoIntervalMinutes: Int? = nil, autoStart: Bool? = nil,
                 board: String? = nil, boardPrompt: String? = nil, boardLocation: String? = nil,
                 identifySpeakers: Bool? = nil, autoSendPhrases: [String]? = nil, notifyBanner: Bool? = nil,
-                suggestReplacements: Bool? = nil) {
+                suggestReplacements: Bool? = nil, sendFinal: Bool? = nil) {
+        self.sendFinal = sendFinal
         self.suggestReplacements = suggestReplacements
         self.autoSendPhrases = autoSendPhrases
         self.notifyBanner = notifyBanner
@@ -117,6 +120,7 @@ public struct AIConfig: Codable, Equatable, Sendable {
         boardLocation = try values.decodeIfPresent(String.self, forKey: .boardLocation)
         autoIntervalMinutes = try values.decodeIfPresent(Int.self, forKey: .autoIntervalMinutes)
         autoStart = try values.decodeIfPresent(Bool.self, forKey: .autoStart)
+        sendFinal = try values.decodeIfPresent(Bool.self, forKey: .sendFinal)
         autoSendPhrases = try values.decodeIfPresent([String].self, forKey: .autoSendPhrases)
     }
 
@@ -268,6 +272,7 @@ public struct ResolvedAIConfig: Codable, Equatable, Sendable {
     }
     public let autoIntervalMinutes: Int
     public let autoStart: Bool
+    public let sendFinal: Bool
     public let autoSendPhrases: [String]?
     /// herdrの `agent prompt` が締めに送るEnterに続けて送るキー。空なら既定のEnterだけで確定する。
     /// 値は `[aiSubmitKeys]` のうち、この宛先のCLIの分
@@ -296,6 +301,7 @@ public struct ResolvedAIConfig: Codable, Equatable, Sendable {
         initialPrompt = config.initialPrompt ?? ""; autoIntervalMinutes = config.autoIntervalMinutes ?? 3
         board = config.board; boardPrompt = config.boardPrompt; boardLocation = config.boardLocation
         autoStart = config.autoStart ?? false
+        sendFinal = config.sendFinal ?? true
         autoSendPhrases = config.autoSendPhrases
     }
 
@@ -306,7 +312,7 @@ public struct ResolvedAIConfig: Codable, Equatable, Sendable {
         case autoIntervalMinutes, board, boardPrompt, boardLocation
         case initialPrompt = "autoPrompt"
         case slot, name, effort, autoStart, avatar, identifySpeakers, suggestReplacements
-        case autoSendPhrases, submitKeys
+        case autoSendPhrases, submitKeys, sendFinal
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -335,6 +341,7 @@ public struct ResolvedAIConfig: Codable, Equatable, Sendable {
         slot = try values.contains(.slot) ? values.decode(Int.self, forKey: .slot) : 1
         effort = try values.decodeIfPresent(String.self, forKey: .effort)
         autoStart = try values.contains(.autoStart) ? values.decode(Bool.self, forKey: .autoStart) : false
+        sendFinal = try values.contains(.sendFinal) ? values.decode(Bool.self, forKey: .sendFinal) : true
         autoSendPhrases = try values.decodeIfPresent([String].self, forKey: .autoSendPhrases)
         // 送信キーより前の会議はEnterだけで送っていた
         submitKeys = try values.decodeIfPresent([String].self, forKey: .submitKeys) ?? []

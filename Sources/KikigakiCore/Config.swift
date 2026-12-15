@@ -17,6 +17,8 @@ public struct KikigakiConfig: Codable, Equatable, Sendable {
     /// 話者名の候補に使う、議事録のfrontmatterのキー
     public var participantsKey: String?
     public var autoSendPhrases: [String]?
+    /// 自動送信で録音停止時に最後の1回を送るか。宛先ごとに上書きできる。
+    public var sendFinal: Bool?
     /// 会議の手動宛先へ下書きを送る、OS全体で効くキー。空文字は未割り当て
     public var manualSendHotkey: String?
     /// 録音中の画面の記録を止める・入れ直す、OS全体で効くキー。空文字は未割り当て
@@ -38,7 +40,7 @@ public struct KikigakiConfig: Codable, Equatable, Sendable {
                 participantsKey: String? = nil, autoSendPhrases: [String]? = nil, manualSendHotkey: String? = nil,
                 autoSaveIntervalSeconds: Int? = nil, screenCaptureHotkey: String? = nil,
                 aiSubmitKeys: AISubmitKeysConfig? = nil, screenCaptureNowHotkey: String? = nil,
-                pinWindowHotkey: String? = nil) {
+                pinWindowHotkey: String? = nil, sendFinal: Bool? = nil) {
         self.outputDir = outputDir
         self.aiSubmitKeys = aiSubmitKeys
         self.screenCaptureHotkey = screenCaptureHotkey
@@ -48,6 +50,7 @@ public struct KikigakiConfig: Codable, Equatable, Sendable {
         self.measureAudioLevels = measureAudioLevels
         self.participantsKey = participantsKey
         self.autoSendPhrases = autoSendPhrases
+        self.sendFinal = sendFinal
         self.manualSendHotkey = manualSendHotkey
         self.autoSaveIntervalSeconds = autoSaveIntervalSeconds
         self.speakers = speakers
@@ -126,6 +129,7 @@ public struct ResolvedConfig: Equatable, Sendable {
         aiProfiles = (config.ai?.profiles ?? []).enumerated().map { index, profile in
             var inherited = profile
             if inherited.herdrCommand == nil { inherited.herdrCommand = sharedHerdr }
+            if inherited.sendFinal == nil { inherited.sendFinal = config.sendFinal }
             let submitKeys = AISubmitKeys.afterPrompt(config.aiSubmitKeys?.keys(for: inherited.cli ?? .codex))
             return ResolvedAIConfig(config: inherited, home: home, slot: index + 1, submitKeys: submitKeys)
         }

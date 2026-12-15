@@ -109,6 +109,21 @@ import Testing
         }
     }
 
+    @Test func 最後の1回は宛先の指定を共通設定より優先する() throws {
+        #expect(try resolved("[[ai]]")[0].sendFinal)
+        let profiles = try resolved("""
+        sendFinal = false
+        [[ai]]
+        name = "議事録"
+        sendFinal = true
+        [[ai]]
+        name = "ボード"
+        """)
+        #expect(profiles.map(\.sendFinal) == [true, false])
+        #expect(throws: ConfigError.self) { try ConfigLoader.parse(toml: "sendFinal = 'false'") }
+        #expect(throws: ConfigError.self) { try ConfigLoader.parse(toml: "[[ai]]\nsendFinal = 1") }
+    }
+
     // MARK: - autoStart
 
     @Test func autoStartは1つまででinitialPromptを要る() throws {
@@ -220,12 +235,14 @@ import Testing
         effort = "xhigh"
         cwd = "~/work"
         autoStart = true
+        sendFinal = false
         initialPrompt = "更新して"
         """)[0]
         let decoded = try AIJSON.decode(ResolvedAIConfig.self, from: AIJSON.encode(profile))
         #expect(decoded == profile)
         #expect(decoded.slot == 1 && decoded.name == "議事録" && decoded.effort == "xhigh")
         #expect(decoded.cwd.path == "/home/person/work" && decoded.autoStart)
+        #expect(!decoded.sendFinal)
     }
 
     @Test func 新しい項目を持たない旧manifestを既定として読む() throws {
@@ -235,7 +252,7 @@ import Testing
         """
         let decoded = try AIJSON.decode(ResolvedAIConfig.self, from: Data(legacy.utf8))
         #expect(decoded.slot == 1 && decoded.name == "迅雷" && decoded.effort == nil)
-        #expect(!decoded.autoStart && decoded.allowWork)
+        #expect(!decoded.autoStart && decoded.allowWork && decoded.sendFinal)
         // 取り下げた案の項目が残ったmanifestも、未知のキーとして読み飛ばせる。
         let extra = ",\"attach\":true,\"displayAgent\":\"迅雷\",\"cwdSpecified\":true}"
         let withdrawn = try AIJSON.decode(ResolvedAIConfig.self, from: Data((legacy.dropLast() + extra).utf8))

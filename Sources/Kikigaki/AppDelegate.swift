@@ -594,7 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     let options = try AIScheduleOptions(prompt: profile.scheduledPrompt,
                         interval: replayDebug.automaticSeconds ?? Double(profile.autoIntervalMinutes) * 60,
-                        workAllowed: profile.allowWork)
+                        workAllowed: profile.allowWork, sendFinal: profile.sendFinal)
                     session.pendingAutomaticSchedule = .init(slot: profile.slot, options: options)
                 }
             } catch { Self.log("replay 自動送信の指定が不正: \(error)"); exit(1) }
