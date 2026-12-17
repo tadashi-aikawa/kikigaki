@@ -1,10 +1,11 @@
 import AppKit
 import KikigakiCore
 
-/// メニューバー常駐アイコン。録音の開始・停止・一時停止・再開と、更新の確認・ウィンドウ・保存先・設定・終了の入口
+/// メニューバー常駐アイコン。録音の開始・停止・一時停止・再開と、更新の確認・ドキュメント・ウィンドウ・保存先・設定・終了の入口
 @MainActor
 final class StatusItem {
     private let item: NSStatusItem
+    let menu = NSMenu()
     private let statusMenuItem: NSMenuItem
     private let startStopItem: NSMenuItem
     private let pauseResumeItem: NSMenuItem
@@ -27,6 +28,7 @@ final class StatusItem {
     var onOpenOutputDir: (() -> Void)?
     var onReloadConfig: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
+    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var onOpenConfigFile: (() -> Void)?
     var onOpenDictionaryFile: (() -> Void)?
 
@@ -44,7 +46,6 @@ final class StatusItem {
         startStopItem.target = self
         pauseResumeItem.target = self
 
-        let menu = NSMenu()
         // 有効・無効は自分で決める。自動判定だと target のある項目が常に押せてしまう。
         menu.autoenablesItems = false
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
@@ -54,6 +55,10 @@ final class StatusItem {
         let updateItem = NSMenuItem(title: "アップデートを確認…", action: #selector(checkForUpdates), keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
+        // ほかの常駐アプリでも同じ場所を探せるよう、アプリ固有の操作より前に並べる。
+        let documentationItem = NSMenuItem(title: "ドキュメントを開く", action: #selector(openDocumentation), keyEquivalent: "")
+        documentationItem.target = self
+        menu.addItem(documentationItem)
         menu.addItem(.separator())
         menu.addItem(statusMenuItem)
         menu.addItem(.separator())
@@ -118,6 +123,9 @@ final class StatusItem {
     @objc private func openOutputDir() { onOpenOutputDir?() }
     @objc private func reloadConfig() { onReloadConfig?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }
+    @objc private func openDocumentation() {
+        openURL(URL(string: "https://tadashi-aikawa.github.io/kikigaki/docs/getting-started/")!)
+    }
     @objc private func openConfigFile() { onOpenConfigFile?() }
     @objc private func openDictionaryFile() { onOpenDictionaryFile?() }
 

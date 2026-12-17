@@ -2,7 +2,8 @@
 
 メニューバーのメニューの「アップデートを確認…」で、GitHub Releases の最新のバージョンと手元のバージョンを比べる。JINRAI・KOKUKOKU・UTSUSHIE・KIKIGAKI で同じ仕様にそろえる。
 
-- メニューの位置: 先頭の `KIKIGAKI <version>` の直下。その下に区切り線
+- メニューの先頭には `KIKIGAKI <version>`、「アップデートを確認…」、「ドキュメントを開く」の順に並べ、その下に区切り線を置く
+    - 「ドキュメントを開く」は録音状態にかかわらず、既定のブラウザで[はじめに・インストール](https://tadashi-aikawa.github.io/kikigaki/docs/getting-started/)を開く
 - 走るのは押したときだけ。起動時・定期の確認はしない
 - 確認中と、結果のアラートを出している間にもう一度押されても無視する。開発ビルドのアラートも含む
 - 見る先: `GET https://api.github.com/repos/tadashi-aikawa/kikigaki/releases/latest`、ヘッダ `Accept: application/vnd.github+json`
