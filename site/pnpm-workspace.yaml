@@ -2,8 +2,10 @@
 allowBuilds:
   esbuild: true
 
-# svgo 4.1.0 と、その配下の css-select 6.0.0 はどちらも css-what ^7.0.0 を要求する。
-# 各経路で上書きなしでも css-what 8.1.0 以上に解決できるようになったら、該当する行を外す。
 overrides:
+  # svgo 4.1.0 は css-what ^7.0.0 を要求する。
+  # 上書きなしでも css-what 8.1.0 以上に解決できるようになったら、この行を外す。
   'svgo>css-what@7': 8.1.0
-  'css-select>css-what@7': 8.1.0
+  # svgo 4.1.0 が要求する css-select 6 は domutils ^3.2.2 を要求する。
+  # 上書きなしでも domutils 4.1.0 以上に解決できるようになったら、この行を外す。
+  'svgo>css-select@6': 7.0.0
