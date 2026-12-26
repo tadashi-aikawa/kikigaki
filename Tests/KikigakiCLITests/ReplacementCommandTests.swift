@@ -27,6 +27,30 @@ import KikigakiAIIO
         }
     }
 
+    @Test func 登録する部分を添えられ提案に無い組なら全体にする() throws {
+        let f = try ReturnCommandTests.Fixture(replacements: .init())
+        func suggest(_ misheard: String, _ correct: String, _ part: [String]) throws -> AIReplacementEvent {
+            let id = try ReturnCommand(f.args("replacement", ["--misheard", misheard, "--correct", correct] + part))
+                .execute(input: { Data(evidence.utf8) }, environment: [:])
+            let filename = AIReplacementEvent.filename(requestID: f.request.id, index: Int(id.split(separator: "/").last!)!)
+            return try AIInbox.decodeReplacement(f.files.read(f.base + ["inbox", filename]), filename: filename, for: f.request)
+        }
+        let part = ["--register-misheard", "ハッシュアップ", "--register-correct", "ハッシュマップ"]
+        #expect(try suggest("ハッシュアップで持てば", "ハッシュマップで持てば", part).part == .init(misheard: "ハッシュアップ", correct: "ハッシュマップ"))
+        #expect(try suggest("時期リリース", "次期リリース", part).part == nil)
+        #expect(try suggest("実書", "辞書", []).part == nil)
+        // 片方だけでは組が決まらない。ほかのコマンドには添えられない
+        #expect(throws: (any Error).self) { try suggest("金型", "KANAGATA", ["--register-misheard", "金型"]) }
+        #expect(throws: (any Error).self) { try suggest("金型", "KANAGATA", ["--register-correct", "KANAGATA"]) }
+        #expect(throws: (any Error).self) { try ReturnCommand(f.args("accept", part)) }
+        // 部分を添えても、同じ語どうしと長すぎる語は落ちずに拒む
+        #expect(throws: AIError.mismatch) { try suggest("AB", "AB", ["--register-misheard", "A", "--register-correct", "B"]) }
+        #expect(throws: AIError.mismatch) { try suggest(String(repeating: "あ", count: 65), "い", part) }
+        // 同じ聞き違いを部分だけ変えて返し直したら、最初のイベントを残して競合にする
+        #expect(throws: (any Error).self) { try suggest("ハッシュアップで持てば", "ハッシュマップで持てば", []) }
+        #expect(try suggest("ハッシュアップで持てば", "ハッシュマップで持てば", part).index == 1)
+    }
+
     @Test func 表記だけ違う同じ聞き違いは別の番号を使わず競合にする() throws {
         let f = try ReturnCommandTests.Fixture(replacements: .init())
         _ = try ReturnCommand(f.args("replacement", ["--misheard", "が行", "--correct", "画像"]))

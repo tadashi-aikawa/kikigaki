@@ -11,8 +11,13 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     var dictionaryWords: [String] = []
     /// 表示中の会議のプロジェクトの辞書。あれば登録のシートで登録先を選べる
     var projectDictionaryURL: URL?
-    /// AIの置換辞書の提案への「登録」「却下」。イベントIDと決定を渡す。仕様は docs/ai-participant.md の「置換辞書の提案」
-    var onDecideReplacement: ((String, AIReplacementSuggestion.Decision) -> Void)?
+    /// AIの置換辞書の提案への「登録」「却下」。イベントIDと決定と、提案のうち登録する部分を渡す。
+    /// 仕様は docs/ai-participant.md の「置換辞書の提案」
+    var onDecideReplacement: ((String, AIReplacementSuggestion.Decision, ReplacementPair) -> Void)?
+    /// 提案の「語を打ち直して登録…」の確定。イベントID・打った組・登録先・シートで見せたプロジェクトの辞書。書けなければ理由を投げる
+    var onRegisterSuggestion: ((String, ReplacementPair, ReplacementDictionaryTarget, URL?) throws -> Void)?
+    /// 提案のうち登録する部分。返事の下と「要判断」の一覧で共有する
+    private let replacementSelections = AIReplacementSelections()
     /// 「要判断」の一覧の「すべてこの会議だけ」。クリックした時点で一覧に並んでいた提案のイベントIDを渡す
     var onDecideMeetingOnly: (([String]) -> Void)?
     var onSubmitTyped: ((String, [TypedImageDraft]) -> Bool)?
@@ -909,7 +914,9 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
             reply.updateAvatar(store: avatars)
             reply.onReply = { [weak self] in self?.onAskAI?(id) }
             reply.onResolve = { [weak self] in self?.onResolveAI?(id) }
-            reply.onDecideReplacement = { [weak self] eventID, decision in self?.onDecideReplacement?(eventID, decision) }
+            reply.replacements.selections = replacementSelections
+            reply.onDecideReplacement = { [weak self] in self?.onDecideReplacement?($0, $1, $2) }
+            reply.replacements.onRetype = { [weak self] in self?.showReplacementRegistration(retyping: $1, of: $0) }
             reply.onCancel = { [weak self] in self?.onCancelAI?(id) }
             reply.onRetry = { [weak self] in self?.onResendAI?(id) }
             reply.onResize = { [weak self, weak reply] in
@@ -1051,7 +1058,9 @@ final class TranscriptWindowController: NSWindowController, NSSearchFieldDelegat
     func showReplacementList() {
         if let popover = replacementPopover, popover.isShown { popover.close(); return }
         let popover = AIReplacementPopover()
-        popover.onDecide = { [weak self] eventID, decision in self?.onDecideReplacement?(eventID, decision) }
+        popover.list.selections = replacementSelections
+        popover.onDecide = { [weak self] in self?.onDecideReplacement?($0, $1, $2) }
+        popover.onRetype = { [weak self] in self?.showReplacementRegistration(retyping: $1, of: $0) }
         popover.onDecideAll = { [weak self] in self?.onDecideMeetingOnly?($0) }
         popover.onSelect = { [weak self] id in self?.compactFooter.onSelect?(id) }
         replacementPopover = popover

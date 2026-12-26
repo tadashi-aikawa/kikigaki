@@ -24,6 +24,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `ReplacementDictionary.swift`: 置換辞書。聞き違いを正しい語へ置き換える照合と、辞書ファイル `dictionary.toml` の読み書き。仕様は [置換辞書](docs/replacement-dictionary.md)
   - `ProjectDictionary.swift`: 議事録から最も近い `.kikigaki/dictionary.toml` を探すプロジェクトの辞書と、個人の辞書との重ね方・登録先。仕様は [置換辞書](docs/replacement-dictionary.md) の「プロジェクトの辞書」
   - `ReplacementSuggestion.swift`: AIの置換辞書の提案。内蔵節、返送イベント、取り込みの判定、会議にだけ当てる辞書の重ね方。契約は [AI参加者の設計](docs/ai-participant.md) の「置換辞書の提案」
+  - `ReplacementAlignment.swift`: 提案の聞き違いと正しい語の対応。辞書へ登録する部分を選ぶ。仕様は [置換辞書](docs/replacement-dictionary.md) の「登録する部分」
   - `SpeakerNames.swift` / `TranscriptRenderer.swift` / `MeetingMarkdown.swift` / `MeetingFiles.swift`: 話者名の枡・行の整形・Markdown 生成・ファイル命名
   - `Config.swift` / `AIConfig.swift`: 設定ファイルのパースと既定値。キーの一覧は [設定リファレンス](docs/config.md)
   - `ConfigTemplate.swift`: 「設定ファイルを開く」で書き出す雛形と、リンク切れの判定。仕様は [設定リファレンス](docs/config.md)

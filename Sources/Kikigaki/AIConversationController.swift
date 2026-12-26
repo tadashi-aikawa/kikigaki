@@ -688,11 +688,12 @@ final class AIConversationController {
         catch { speakerDiagnostic("辞書の提案の保存に失敗: \(error)") }
     }
 
-    /// 人の決定。提案中のものだけを決められる。辞書ファイルへ書くのは呼び手で、書けた後に呼ぶ
-    func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision) throws {
+    /// 人の決定。提案中のものだけを決められる。辞書ファイルへ書くのは呼び手で、書けた後に書いた組を渡して呼ぶ
+    func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision,
+                           registering pair: ReplacementPair? = nil) throws {
         guard !discarded else { throw AIError.invalidTransition }
         var next = conversation
-        try next.decideReplacement(eventID, decision, at: Date())
+        try next.decideReplacement(eventID, decision, registering: pair, at: Date())
         try commit(next)
         onChange?()
     }

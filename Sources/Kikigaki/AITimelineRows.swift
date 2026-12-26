@@ -416,7 +416,7 @@ final class AIReplyRow: NSView, AITimelineRowView {
     var onRetry: (() -> Void)?
     var onResize: (() -> Void)?
     /// 置換辞書の提案への決定。行は会議の記録を変えず、決定を呼び手へ渡すだけ
-    var onDecideReplacement: ((String, AIReplacementSuggestion.Decision) -> Void)? {
+    var onDecideReplacement: ((String, AIReplacementSuggestion.Decision, ReplacementPair) -> Void)? {
         get { replacements.onDecide } set { replacements.onDecide = newValue }
     }
     /// この依頼でAIが返した置換辞書の提案。返事待ちでも、返事の前に届いた分を出す

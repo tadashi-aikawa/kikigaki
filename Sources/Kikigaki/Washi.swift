@@ -29,6 +29,9 @@ enum Washi {
     static let replacementBefore = red.withAlphaComponent(0.07)
     static let replacementAfterMark = color(0x3E706C)
     static let replacementAfter = replacementAfterMark.withAlphaComponent(0.10)
+    // 2行のうち辞書へ登録する部分。行の背景に同じ色を重ねて濃くする。
+    static let replacementBeforePart = red.withAlphaComponent(0.20)
+    static let replacementAfterPart = replacementAfterMark.withAlphaComponent(0.30)
     static let searchMatch = color(0xE09C3C).withAlphaComponent(0.25)
     static let searchCurrent = color(0xE09C3C).withAlphaComponent(0.6)
     struct SpeakerColor { let background: NSColor; let foreground: NSColor }

@@ -5,15 +5,31 @@ import KikigakiCore
 /// 仕様は docs/replacement-dictionary.md
 extension TranscriptWindowController {
     func showReplacementRegistration(variant: String) {
+        showReplacementRegistration(.init(misheard: variant, correct: "")) { [weak self] pair, target, projectURL in
+            try self?.onRegisterReplacement?(pair.misheard, pair.correct, target, projectURL)
+        }
+    }
+
+    /// AIの提案の「語を打ち直して登録…」。選んでいる部分を入れて開き、登録したら提案も登録として決める
+    func showReplacementRegistration(retyping pair: ReplacementPair, of suggestion: AIReplacementSuggestion) {
+        let eventID = suggestion.event.eventID
+        showReplacementRegistration(pair) { [weak self] pair, target, projectURL in
+            try self?.onRegisterSuggestion?(eventID, pair, target, projectURL)
+        }
+    }
+
+    private func showReplacementRegistration(_ initial: ReplacementPair,
+                                             register: @escaping (ReplacementPair, ReplacementDictionaryTarget, URL?) throws -> Void) {
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = "辞書に登録"
         alert.informativeText = "書き起こしの「聞き違い」を「正しい語」へ置き換えます。普通の語まで置き換わらないよう、聞き違いは前後の文字ごと長めに選びます。"
-        let form = ReplacementRegistrationForm(variant: variant, words: dictionaryWords, projectURL: projectDictionaryURL)
+        let form = ReplacementRegistrationForm(variant: initial.misheard, word: initial.correct,
+                                               words: dictionaryWords, projectURL: projectDictionaryURL)
         alert.accessoryView = form.grid
         alert.addButton(withTitle: "登録")
         alert.addButton(withTitle: "キャンセル")
-        alert.window.initialFirstResponder = variant.isEmpty ? form.variantField : form.wordField
+        alert.window.initialFirstResponder = initial.misheard.isEmpty ? form.variantField : form.wordField
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
             let variant = form.variantField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -22,7 +38,7 @@ extension TranscriptWindowController {
                 self?.showRegistrationError("聞き違いと正しい語の両方を入れてください")
                 return
             }
-            do { try self?.onRegisterReplacement?(variant, word, form.target, form.projectURL) }
+            do { try register(.init(misheard: variant, correct: word), form.target, form.projectURL) }
             catch { self?.showRegistrationError(String(describing: error)) }
         }
     }
@@ -49,9 +65,10 @@ final class ReplacementRegistrationForm {
     /// シートを開いたときのプロジェクトの辞書
     let projectURL: URL?
 
-    init(variant: String, words: [String], projectURL: URL?) {
+    init(variant: String, word: String = "", words: [String], projectURL: URL?) {
         self.projectURL = projectURL
         variantField = NSTextField(string: variant)
+        wordField.stringValue = word
         variantField.placeholderString = "聞き違い"
         wordField.addItems(withObjectValues: words)
         wordField.completes = true
@@ -96,9 +113,12 @@ final class ReplacementRegistrationForm {
 enum ReplacementRegistrationError: Error, CustomStringConvertible {
     case shadowedByProject(variant: String, word: String)
     case projectChanged
+    case suggestionUnavailable
 
     var description: String {
         switch self {
+        case .suggestionUnavailable:
+            return "シートを開いた後に、この提案は決定済みになったか、表示中の会議から外れました。辞書には書いていません"
         case .projectChanged:
             return "シートを開いた後に議事録が変わり、登録先のプロジェクトの辞書が変わりました。もう一度「辞書に登録…」を開いてください"
         case let .shadowedByProject(variant, word):

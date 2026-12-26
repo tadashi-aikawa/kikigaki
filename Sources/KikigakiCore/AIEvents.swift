@@ -389,10 +389,11 @@ public struct AIConversation: Codable, Equatable, Sendable {
         replacementSuggestions.append(.init(event: event, participant: request.envelope.participant.participantName))
     }
 
-    /// 人の決定。提案中のものだけを決められ、決めた後は戻さない。
-    public mutating func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision, at date: Date) throws {
+    /// 人の決定。提案中のものだけを決められ、決めた後は戻さない。`pair` は辞書ファイルへ書いた組で、省けば提案の全体
+    public mutating func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision,
+                                           registering pair: ReplacementPair? = nil, at date: Date) throws {
         guard let index = replacementSuggestions.firstIndex(where: { $0.event.eventID == eventID }) else { throw AIError.mismatch }
-        try replacementSuggestions[index].decide(decision, at: date)
+        try replacementSuggestions[index].decide(decision, registering: pair, at: date)
     }
 
     /// 一覧の「すべてこの会議だけ」。渡した提案のうち、まだ決めていないものを「この会議だけ」にする。

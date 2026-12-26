@@ -112,7 +112,7 @@ acceptの後、続きの作業を始める前に返す。resolveは通常のrepl
 <cli_path> minutes --session <session_path> --request <request_id> --token <request_token> --path <絶対パス>
 <cli_path> alert --session <session_path> --request <request_id> --token <request_token>
 <cli_path> speaker --session <session_path> --request <request_id> --token <request_token> --slot <A〜H> --name <候補名か会話に出てきた人名> [--confidence low]
-<cli_path> replacement --session <session_path> --request <request_id> --token <request_token> --misheard <本文の文字> --correct <正しい語>
+<cli_path> replacement --session <session_path> --request <request_id> --token <request_token> --misheard <本文の文字> --correct <正しい語> [--register-misheard <登録する聞き違い> --register-correct <登録する正しい語>]
 <cli_path> progress --session <session_path> --request <request_id> --token <request_token> --editing [--total <1〜999>]
 <cli_path> progress --session <session_path> --request <request_id> --token <request_token> --replying
 <cli_path> reply --session <session_path> --request <request_id> --token <request_token> --kind answered
@@ -163,6 +163,11 @@ progressはstdinを読まず、本文も進捗率も渡さない。進行表示�
     - `rejected` にある聞き違いは提案しない。既に置き換わった語は本文に正しい語で出ているので、提案し直さない。
 - `--misheard` は会話の本文の文字のまま、`--correct` は正しい語。どちらも1行・64文字以内。
     - 普通の語を含む聞き違いは前後の文字ごと長めに書く。例は「時期→次期」でなく「時期リリース→次期リリース」。辞書は以後の会議にも効く。
+    - 登録する部分: `--register-misheard` と `--register-correct` に、固有名詞や用語の聞き違いにあたる文字だけを、2つの語からそのまま抜き出して書く。人が登録すると、辞書にはこの部分だけが入る。
+        - 例: 「私はミネルバというサイトを→私はミネルヴァというサイトを」には「ミネルバ→ミネルヴァ」。
+        - 付けない場合: 抜き出した聞き違いが普通の語になるとき。提案の全体が辞書に入る。例は「時期リリース→次期リリース」。
+        - 敬称まで含める場合: 抜き出した聞き違いがほかの人の姓になるとき。例は「神内さん→陣内さん」。
+        - 片方だけは不正。
     - 根拠: 会話の行を `[HH:MM:SS]` 付きで引用し、聞き違いと判断した理由を1文添えてstdinへ渡す。UTF-8で2 KiB以内、NULは不可。
 - 呼ぶ順序は `accept → (speaker)* → (replacement)* → progress --replying → reply`。1回の依頼で10件まで。
     - 作業許可: falseでもreplacementを返してよい。replacementの失敗で通常の回答を止めない。
@@ -172,6 +177,7 @@ progressはstdinを読まず、本文も進捗率も渡さない。進行表示�
 
 ```text
 <cli_path> replacement --session <session_path> --request <request_id> --token <request_token> --misheard 時期リリース --correct 次期リリース < evidence.txt
+<cli_path> replacement --session <session_path> --request <request_id> --token <request_token> --misheard 私はミネルバというサイトを --correct 私はミネルヴァというサイトを --register-misheard ミネルバ --register-correct ミネルヴァ < evidence.txt
 ```
 
 ## 議事録の書き先と通知

@@ -21,7 +21,7 @@ struct ReturnCommand: Sendable {
                 guard action == "progress", options[name] == nil else { throw AIError.invalid("arguments") }
                 options[name] = "true"; index += 1
             } else if name.hasPrefix("--") {
-                guard ["--session", "--request", "--token", "--kind", "--reason", "--provider", "--path", "--total", "--slot", "--name", "--confidence", "--question", "--speaker", "--time", "--appendices", "--misheard", "--correct"].contains(name),
+                guard ["--session", "--request", "--token", "--kind", "--reason", "--provider", "--path", "--total", "--slot", "--name", "--confidence", "--question", "--speaker", "--time", "--appendices", "--misheard", "--correct", "--register-misheard", "--register-correct"].contains(name),
                       options[name] == nil, index + 1 < arguments.count else { throw AIError.invalid("arguments") }
                 options[name] = arguments[index + 1]; index += 2
             } else {
@@ -36,13 +36,16 @@ struct ReturnCommand: Sendable {
         if action == "replacement" { required.formUnion(["--misheard", "--correct"]) }
         let allowed = action == "reply" ? required.union(["--kind", "--reason", "--appendices"])
             : action == "progress" ? required.union(["--editing", "--replying", "--total"])
-            : action == "speaker" ? required.union(["--confidence"]) : required
+            : action == "speaker" ? required.union(["--confidence"])
+            : action == "replacement" ? required.union(["--register-misheard", "--register-correct"]) : required
         // ステージはどちらか1つ必須。総数は編集にしか添えられない。
         let editing = options["--editing"] != nil, replying = options["--replying"] != nil
         guard required.isSubset(of: Set(options.keys)), Set(options.keys).isSubset(of: allowed),
               options.values.allSatisfy({ !$0.isEmpty && !$0.contains("\0") }),
               action != "progress" || (editing != replying && (options["--total"] == nil || editing)),
               action != "reply" || options["--kind"] != nil,
+              // 登録する部分は組で決まる。片方だけでは決められない
+              (options["--register-misheard"] == nil) == (options["--register-correct"] == nil),
               payload == nil || options["--provider"] == "codex" else { throw AIError.invalid("arguments") }
         self.options = options; self.payload = payload
     }
@@ -154,6 +157,7 @@ struct ReturnCommand: Sendable {
             guard bytes.count <= AIReplacementEvent.evidenceBytes else { throw AIError.tooLarge }
             guard let evidence = String(data: bytes, encoding: .utf8) else { throw AIError.invalid("UTF-8") }
             let misheard = options["--misheard"]!, correct = options["--correct"]!
+            let part = options["--register-misheard"].map { ReplacementPair(misheard: $0, correct: options["--register-correct"]!) }
             _ = try files.directory(base + ["inbox"])
             // 別のCLIが公開した直後は、一時名を消すまでリンクが2本ある。その間は安全でないファイルとして読めないので、少し待って読み直す。
             func published(_ target: [String], _ filename: String) throws -> AIReplacementEvent {
@@ -165,7 +169,7 @@ struct ReturnCommand: Sendable {
             }
             // 番号はAIに選ばせず、空いている番号へ排他で書く。同じ聞き違いの再実行は最初のイベントを返す。
             for index in 1...AIReplacementEvent.maxPerRequest {
-                let event = try AIReplacementEvent(request: request, index: index, misheard: misheard, correct: correct,
+                let event = try AIReplacementEvent(request: request, index: index, misheard: misheard, correct: correct, part: part,
                                                    evidence: evidence, recordedAt: now)
                 let encoded = try AIJSON.encode(event)
                 guard encoded.count <= AILimits.eventBytes else { throw AIError.tooLarge }

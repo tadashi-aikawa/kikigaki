@@ -269,22 +269,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.onRename = { session.rename(slot: $0, to: $1) }
         window.onRegisterReplacement = { [weak self] variant, word, target, shownProject in
             guard let self else { return }
-            // シートを開いた後に議事録が変わり、見せたプロジェクトの辞書と書き先がずれたら書かない
-            if target == .project, self.dictionaries.projectURL != shownProject {
-                throw ReplacementRegistrationError.projectChanged
-            }
-            let target = self.dictionaries.resolved(target)
-            // 個人の辞書へ足しても、同じ聞き違いはプロジェクトの別の語が勝つので効かない
-            if let shadowing = self.dictionaries.shadowingWord(for: variant, word: word, target: target) {
-                throw ReplacementRegistrationError.shadowedByProject(variant: variant, word: shadowing)
-            }
+            let target = try self.registrationTarget(variant: variant, word: word, target: target, shownProject: shownProject)
             let dictionary = try ReplacementDictionaryFile.register(variant: variant, to: word, at: self.dictionaries.url(for: target))
             // 語は会議の本文から選ぶので、診断フラグの無い通常ログには出さない
             Self.log(target == .project ? "プロジェクトの辞書に登録した" : "辞書に登録した")
             self.dictionaries.replace(target, with: dictionary)
             self.applyDictionaries()
         }
-        window.onDecideReplacement = { [weak self] eventID, decision in self?.decideReplacement(eventID, decision) }
+        window.onDecideReplacement = { [weak self] eventID, decision, pair in self?.decideReplacement(eventID, decision, pair) }
+        window.onRegisterSuggestion = { [weak self] eventID, pair, target, shownProject in
+            guard let self else { return }
+            // シートを開いている間に別の経路で決めたか、別の会議へ替わったら、決定を残せないので辞書へも書かない
+            guard self.session?.replacementSuggestion(eventID)?.decision == .pending else {
+                throw ReplacementRegistrationError.suggestionUnavailable
+            }
+            let target = try self.registrationTarget(variant: pair.misheard, word: pair.correct, target: target, shownProject: shownProject)
+            try self.registerSuggested(pair, to: target)
+            self.saveDecision(eventID, .registered, registering: pair)
+        }
         window.onDecideMeetingOnly = { [weak self] in self?.decideMeetingOnly($0) }
         window.onSubmitTyped = { session.submitTyped($0, images: $1) }
         window.onSelectMinutes = { try session.selectMinutes($0) }
@@ -790,14 +792,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// AIの置換辞書の提案への決定。「登録」は先に辞書ファイルへ書き、書けたら決定を残す。
-    /// 先に辞書を差し替えるので、提案中の組が辞書の組へ入れ替わるだけで、表示中の会議の文字は戻らない。
+    /// シートで選んだ登録先を、実際に書く先へ直す。書いても見せたとおりに効かないなら理由を投げる
+    private func registrationTarget(variant: String, word: String, target: ReplacementDictionaryTarget,
+                                    shownProject: URL?) throws -> ReplacementDictionaryTarget {
+        // シートを開いた後に議事録が変わり、見せたプロジェクトの辞書と書き先がずれたら書かない
+        if target == .project, dictionaries.projectURL != shownProject { throw ReplacementRegistrationError.projectChanged }
+        let target = dictionaries.resolved(target)
+        // 個人の辞書へ足しても、同じ聞き違いはプロジェクトの別の語が勝つので効かない
+        if let shadowing = dictionaries.shadowingWord(for: variant, word: word, target: target) {
+            throw ReplacementRegistrationError.shadowedByProject(variant: variant, word: shadowing)
+        }
+        return target
+    }
+
+    /// AIの提案から選んだ組を辞書ファイルへ書いて当てる。
+    /// 手か別の提案で同じ組を登録していたら、書かずに辞書を読み直して当てる。読めなければ組を当てられないので投げる
+    private func registerSuggested(_ pair: ReplacementPair, to target: ReplacementDictionaryTarget) throws {
+        let url = dictionaries.url(for: target)
+        let dictionary: ReplacementDictionary
+        do {
+            dictionary = try ReplacementDictionaryFile.register(variant: pair.misheard, to: pair.correct, at: url)
+            Self.log(target == .project ? "AIの提案をプロジェクトの辞書に登録した" : "AIの提案を辞書に登録した")
+        } catch let ReplacementDictionaryFile.FileError.alreadyRegistered(_, word) where word == pair.correct {
+            dictionary = try ReplacementDictionaryFile.load(from: url)
+        }
+        dictionaries.replace(target, with: dictionary)
+        applyDictionaries()
+    }
+
+    private func saveDecision(_ eventID: String, _ decision: AIReplacementSuggestion.Decision, registering pair: ReplacementPair?) {
+        do { try session?.decideReplacement(eventID, decision, registering: pair) }
+        catch {
+            Self.log("AIの提案の決定を保存できません: \(error)")
+            showAlert("提案の決定を保存できません", detail: decision == .registered
+                ? "辞書ファイルへの登録は済んでいます。提案は未確定のまま残ります"
+                : (error as? CustomStringConvertible)?.description ?? "\(error)")
+        }
+    }
+
+    /// AIの置換辞書の提案への決定。`pair` は提案のうち登録する部分。「登録」は先に辞書ファイルへ書き、書けたら決定を残す。
+    /// 先に辞書を差し替えるので、表示中の会議の文字は戻らない。
     /// 仕様は docs/ai-participant.md の「置換辞書の提案」
-    private func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision) {
+    private func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision, _ pair: ReplacementPair) {
         guard let session, let suggestion = session.replacementSuggestion(eventID), suggestion.decision == .pending else { return }
-        let event = suggestion.event
-        var decision = decision
-        // 辞書ファイルに同じ組が既にある。手で登録したか、前の「登録」で書けた後に決定だけを保存できなかった。
+        // 辞書ファイルの語だけで提案と同じ文字になる。手で登録したか、別の提案から同じ語を登録したか、
+        // 前の「登録」で書けた後に決定だけを保存できなかった。
         // 却下として残すと、却下の表示のまま次の会議でも置き換わるので、登録として残す
         // 判定はファイルを読み直して行い、読んだ辞書を当てる。エディタで足した組も消した組も、再読込を待たずに見る。
         // 読めなければ登録済みか分からないので、却下を残さない
@@ -817,42 +856,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             dictionaries = reloaded
             applyDictionaries()
+            let covering = ReplacementSuggestions.covering(suggestion.event, by: session.fileDictionary)
+            if !covering.isEmpty {
+                showAlert("辞書ファイルに登録済みです",
+                          detail: "\(covering.map { "「\($0.text)」" }.joined())が辞書ファイルにあります。取り消すときは辞書ファイルを直してください")
+                // 2つ以上の語に分かれるときは1組で表せないので、提案の全体として残す
+                saveDecision(eventID, .registered, registering: covering.count == 1 ? covering[0] : nil)
+                return
+            }
         }
-        // 提案の「登録」はプロジェクトの辞書へ書く。無ければ個人の辞書
-        let target = dictionaries.resolved(.project)
-        let url = dictionaries.url(for: target)
-        if decision == .rejected, session.fileDictionary.word(for: event.misheard) == event.correct {
-            decision = .registered
-            showAlert("辞書ファイルに登録済みです",
-                      detail: "「\(event.misheard)」は「\(event.correct)」の聞き違いとして辞書ファイルにあります。取り消すときは辞書ファイルを直してください")
-        } else if decision == .registered {
-            do {
-                let dictionary = try ReplacementDictionaryFile.register(variant: event.misheard, to: event.correct, at: url)
-                Self.log(target == .project ? "AIの提案をプロジェクトの辞書に登録した" : "AIの提案を辞書に登録した")
-                dictionaries.replace(target, with: dictionary)
-                applyDictionaries()
-            } catch let ReplacementDictionaryFile.FileError.alreadyRegistered(_, word) where word == event.correct {
-                // 提案の後に手で同じ組を登録していた。辞書を読み直して当ててから、登録済みとして残す。
-                // 読めなければ辞書の組を当てられず本文が戻るので、決定を残さない
-                do { dictionaries.replace(target, with: try ReplacementDictionaryFile.load(from: url)); applyDictionaries() }
-                catch {
-                    Self.log("登録済みの辞書ファイルを読めません: \(error)")
-                    showAlert("辞書ファイルを読み込めません", detail: "\(url.path)\n\(error)")
-                    return
-                }
-            } catch {
+        if decision == .registered {
+            // 提案の「登録」はプロジェクトの辞書へ書く。無ければ個人の辞書
+            do { try registerSuggested(pair, to: dictionaries.resolved(.project)) }
+            catch {
                 Self.log("AIの提案を辞書に登録できません: \(error)")
                 showAlert("辞書に登録できません", detail: (error as? CustomStringConvertible)?.description ?? "\(error)")
                 return
             }
         }
-        do { try session.decideReplacement(eventID, decision) }
-        catch {
-            Self.log("AIの提案の決定を保存できません: \(error)")
-            showAlert("提案の決定を保存できません", detail: decision == .registered
-                ? "辞書ファイルへの登録は済んでいます。提案は未確定のまま残ります"
-                : (error as? CustomStringConvertible)?.description ?? "\(error)")
-        }
+        saveDecision(eventID, decision, registering: pair)
     }
 
     /// 一覧の「すべてこの会議だけ」。辞書ファイルへは書かないので、決定を残すだけ。

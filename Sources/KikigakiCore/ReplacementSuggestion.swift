@@ -8,11 +8,7 @@ import Foundation
 /// requestへ固定する提案の前提。人が却下した組を渡し、同じ聞き違いを提案し直させない。
 /// 登録済みと提案中の語は、送る会話の本文で既に置き換わっているので渡さない。
 public struct ReplacementSuggestionContext: Codable, Equatable, Sendable {
-    public struct Pair: Codable, Equatable, Sendable {
-        public let misheard: String
-        public let correct: String
-        public init(misheard: String, correct: String) { self.misheard = misheard; self.correct = correct }
-    }
+    public typealias Pair = ReplacementPair
     public let rejected: [Pair]
     public init(rejected: [Pair] = []) { self.rejected = rejected }
     public func validate() throws {
@@ -29,6 +25,9 @@ public enum ReplacementSuggestionPrompt {
     話し手自身の言い間違い、言い回しの好み、文法、句読点は対象にしません。確信が持てないものは提案しません。
     --misheard は会話の本文に書かれている文字のまま、--correct は正しい語を書きます。
     普通の語を含む聞き違いは、前後の文字ごと長めに書いてください。例は「時期→次期」でなく「時期リリース→次期リリース」です。辞書は以後の会議にも効くため、短いと普通の語まで置き換わります。
+    人が登録したとき、辞書には --register-misheard と --register-correct の部分だけが入ります。--misheard と --correct のうち、固有名詞や用語の聞き違いにあたる文字だけを、そのまま抜き出して両方に書いてください。例は「私はミネルバというサイトを→私はミネルヴァというサイトを」に対する「ミネルバ→ミネルヴァ」です。
+    抜き出した聞き違いが普通の語になるときは、--register-misheard と --register-correct を付けないでください。提案の全体が辞書に入ります。例は「時期リリース→次期リリース」です。抜き出した「時期」は普通の語です。
+    抜き出した聞き違いがほかの人の姓になるときは、「神内さん→陣内さん」のように敬称まで含めてください。
     rejected にある組は、人が却下したものです。同じ聞き違いを提案しないでください。
     既に置き換わった語は、会話の本文に正しい語で出ています。提案し直す必要はありません。
     1回の依頼で提案するのは10件までです。
@@ -73,12 +72,21 @@ public struct AIReplacementEvent: Codable, Equatable, Sendable {
     public let misheard: String
     public let correct: String
     public let evidence: String
+    /// 辞書へ登録する部分として、提案したAIが選んだ組。欠損は提案の全体
+    public let part: ReplacementPair?
+    public var pair: ReplacementPair { .init(misheard: misheard, correct: correct) }
     public var filename: String { Self.filename(requestID: requestID, index: index) }
     public static func filename(requestID: UUID, index: Int) -> String { "\(requestID.uuidString).replacement.\(index).json" }
 
-    public init(request: AIRequest, index: Int, misheard: String, correct: String, evidence: String, recordedAt: Date) throws {
+    /// `part` が提案の2つの語の同じ箇所を指していなければ、提案は捨てずに全体を登録する部分とする。人がドラッグで直せるため
+    public init(request: AIRequest, index: Int, misheard: String, correct: String, part: ReplacementPair? = nil,
+                evidence: String, recordedAt: Date) throws {
+        // 文字の対応は、長さを確かめた異なる2つの語でだけ取る
+        guard Self.validWord(misheard), Self.validWord(correct), misheard != correct else { throw AIError.mismatch }
         schemaVersion = 1; kind = "replacement"; self.index = index
         self.misheard = misheard; self.correct = correct; self.evidence = evidence; self.recordedAt = recordedAt
+        let pair = ReplacementPair(misheard: misheard, correct: correct)
+        self.part = part.flatMap { $0 != pair && ReplacementAlignment(pair).selection(for: $0) != nil ? $0 : nil }
         requestID = request.id; meetingID = request.envelope.meetingID; snapshotID = request.envelope.snapshotID
         sessionGeneration = request.envelope.participant.sessionGeneration
         eventID = "\(requestID.uuidString)/replacement/\(index)"
@@ -94,6 +102,12 @@ public struct AIReplacementEvent: Codable, Equatable, Sendable {
               eventID == "\(requestID.uuidString)/replacement/\(index)", recordedAt.timeIntervalSince1970.isFinite,
               request.envelope.participant.replacementSuggestion != nil,
               Self.validWord(misheard), Self.validWord(correct), misheard != correct else { throw AIError.mismatch }
+        // 2つの語の同じ箇所かは見ない。対応の取り方を後で変えたときに、保存済みの会議を読めなくしないため。
+        // 同じ箇所でない組は、使うときに全体へ読み替える
+        if let part {
+            guard Self.validWord(part.misheard), Self.validWord(part.correct), part.misheard != part.correct,
+                  misheard.contains(part.misheard), correct.contains(part.correct) else { throw AIError.mismatch }
+        }
         try AIValidation.text(evidence, limit: Self.evidenceBytes, nonempty: true)
     }
 
@@ -108,13 +122,13 @@ public struct AIReplacementEvent: Codable, Equatable, Sendable {
             && meetingID == other.meetingID && requestID == other.requestID && snapshotID == other.snapshotID
             && sessionGeneration == other.sessionGeneration && index == other.index
             && misheard.utf8.elementsEqual(other.misheard.utf8) && correct.utf8.elementsEqual(other.correct.utf8)
-            && evidence == other.evidence
+            && evidence == other.evidence && part == other.part
     }
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version", eventID = "event_id", kind, meetingID = "meeting_id"
         case requestID = "request_id", snapshotID = "snapshot_id", sessionGeneration = "session_generation"
-        case recordedAt = "recorded_at", index, misheard, correct, evidence
+        case recordedAt = "recorded_at", index, misheard, correct, evidence, part
     }
 }
 
@@ -136,21 +150,34 @@ public struct AIReplacementSuggestion: Codable, Equatable, Sendable {
     public let participant: String
     public private(set) var decision: Decision
     public private(set) var decidedAt: Date?
+    /// 辞書ファイルへ書いた組。提案の全体と違うときだけ持つ。旧データと、全体を登録したものは欠損
+    public private(set) var registeredPair: ReplacementPair?
+    /// `registeredPair` が提案の同じ箇所の組か。決めた時点で判定して残す。対応の取り方を後で変えても、会議の文字を変えないため
+    public private(set) var registeredPart: Bool?
 
     public init(event: AIReplacementEvent, participant: String) {
         self.event = event; self.participant = participant; decision = .pending
     }
 
-    public mutating func decide(_ decision: Decision, at date: Date) throws {
+    /// `pair` は辞書ファイルへ書いた組。省けば提案の全体
+    public mutating func decide(_ decision: Decision, registering pair: ReplacementPair? = nil, at date: Date) throws {
         guard self.decision == .pending, decision != .pending, date.timeIntervalSince1970.isFinite else {
             throw AIError.invalidTransition
         }
-        self.decision = decision; decidedAt = date
+        var next = self
+        next.decision = decision; next.decidedAt = date
+        next.registeredPair = decision == .registered && pair != event.pair ? pair : nil
+        next.registeredPart = next.registeredPair.map { ReplacementAlignment(event.pair).selection(for: $0) != nil }
+        try next.validate()
+        self = next
     }
 
     public func validate() throws {
         guard (decision == .pending) == (decidedAt == nil),
-              decidedAt?.timeIntervalSince1970.isFinite ?? true else { throw AIError.invalid("replacement decision") }
+              decidedAt?.timeIntervalSince1970.isFinite ?? true,
+              (registeredPair == nil) == (registeredPart == nil),
+              registeredPair.map({ decision == .registered && AIValidation.singleLine($0.misheard)
+                  && AIValidation.singleLine($0.correct) }) ?? true else { throw AIError.invalid("replacement decision") }
     }
 
     /// 根拠を1行にしたもの。行のツールチップに出す
@@ -165,12 +192,20 @@ public struct AIReplacementSuggestion: Codable, Equatable, Sendable {
         }
     }
 
-    /// その会議の本文に当てるか。未確定と「この会議だけ」
-    public var appliesToMeeting: Bool { decision == .pending || decision == .meetingOnly }
+    /// その会議の本文に提案の全体を当てるか。未確定と「この会議だけ」と、一部だけを辞書へ登録したもの。
+    /// 一部だけを登録したときに外すと、辞書に入れなかった食い違いが元の文字へ戻ってしまう。
+    /// 語を打ち直して登録したものは、提案と別の置き換えなので外す
+    public var appliesToMeeting: Bool {
+        switch decision {
+        case .pending, .meetingOnly: return true
+        case .rejected: return false
+        case .registered: return registeredPart ?? false
+        }
+    }
 }
 
 extension AIConversation {
-    /// 会議に当てる提案。未確定か「この会議だけ」で、返事の行が出ている依頼のもの。
+    /// 会議に当てる提案。`appliesToMeeting` のうち、返事の行が出ている依頼のもの。
     /// 取り消した依頼や送達不明の依頼は返事の行が出ず「登録」「却下」を置けないので、その提案は当てない。後から返事が届けば当てる
     public var appliedReplacementSuggestions: [AIReplacementSuggestion] {
         visibleReplacementSuggestions.filter(\.appliesToMeeting)
@@ -192,23 +227,44 @@ public enum ReplacementSuggestions {
     /// 辞書と既存の提案に同じ聞き違いが無いかを見る。意味の正しさはAIに課した規則と人の確認に委ねる。
     public static func check(_ event: AIReplacementEvent, dictionary: ReplacementDictionary,
                              existing: [AIReplacementSuggestion], originals: [String], lines: [String]) throws {
-        guard dictionary.word(for: event.misheard) == nil else { throw AIError.invalid("already in dictionary") }
+        // 辞書に登録した語だけで同じ文字になる提案も取り込まない。語を登録する前の会話を読んだAIから遅れて届く
+        guard dictionary.word(for: event.misheard) == nil, covering(event, by: dictionary).isEmpty else {
+            throw AIError.invalid("already in dictionary")
+        }
         guard !existing.contains(where: { $0.event.misheard == event.misheard }) else { throw AIError.invalid("already suggested") }
         guard originals.contains(where: { $0.contains(event.misheard) }) else { throw AIError.invalid("not in transcript") }
         guard SpeakerEvidence.exists(event.evidence, in: lines) else { throw AIError.invalid("evidence") }
     }
 
+    /// 辞書だけで聞き違いが提案の正しい語になるときの、効いている組。同じ組が何度効いても1つにまとめる。ならなければ空
+    public static func covering(_ event: AIReplacementEvent, by dictionary: ReplacementDictionary) -> [ReplacementPair] {
+        let (text, replacements) = dictionary.apply(event.misheard)
+        guard text == event.correct else { return [] }
+        return replacements.reduce(into: []) { pairs, replacement in
+            let range = NSRange(location: replacement.location, length: replacement.length)
+            let pair = ReplacementPair(misheard: replacement.original, correct: (text as NSString).substring(with: range))
+            if !pairs.contains(pair) { pairs.append(pair) }
+        }
+    }
+
     /// 会議にだけ当てる提案を辞書へ重ねる。辞書に同じ聞き違いがある提案は辞書を優先する。
+    /// 提案の前後の文字に含まれる、別の登録済みの語も置き換える。同じ固有名詞は、ほかの提案の前後にもよく出る。
+    /// 長い提案が先に一致するので、そのままではその箇所だけ登録した語が効かない
     public static func overlay(_ dictionary: ReplacementDictionary, with suggestions: [AIReplacementSuggestion]) -> ReplacementDictionary {
         var entries = dictionary.entries
         var known = Set(entries.flatMap(\.variants))
         for suggestion in suggestions where suggestion.appliesToMeeting {
             let event = suggestion.event
             guard known.insert(event.misheard).inserted else { continue }
-            if let index = entries.firstIndex(where: { $0.word == event.correct }) {
+            let alignment = ReplacementAlignment(event.pair)
+            let part = (suggestion.registeredPair ?? event.part).flatMap(alignment.selection(for:))
+            var word = alignment.correct(keeping: part, applying: dictionary)
+            // 辞書だけで提案の正しい語になるなら、前後の文字だけに当て直して崩さない
+            if word == event.misheard || !covering(event, by: dictionary).isEmpty { word = event.correct }
+            if let index = entries.firstIndex(where: { $0.word == word }) {
                 entries[index] = .init(word: entries[index].word, variants: entries[index].variants + [event.misheard])
             } else {
-                entries.append(.init(word: event.correct, variants: [event.misheard]))
+                entries.append(.init(word: word, variants: [event.misheard]))
             }
         }
         return (try? ReplacementDictionary(entries: entries)) ?? dictionary

@@ -399,18 +399,18 @@ extension AppKitTests {
         }
         let rows = [
             replaced(Utterance(speaker: 0, start: 0, end: 7, text: "次期リリースのデモは、勉強会の最後に入れましょう。"), "時期リリース", "次期リリース"),
-            replaced(Utterance(speaker: 1, start: 8, end: 15, text: "KIKIGAKIの画像レーンを使って、スライドと発言を並べて見せます。"), "キキガキ", "KIKIGAKI"),
+            replaced(Utterance(speaker: 1, start: 8, end: 15, text: "KIKIGAKIの画像レーンを使って、スライドと発言を並べて見せます。"), "キキガキの画像レーン", "KIKIGAKIの画像レーン"),
             Utterance(speaker: 2, start: 16, end: 21, text: "流れを議事録にまとめてもらいましょう。")
         ]
         var (conversation, request) = try consultation(root: root,
             lines: ["[10:02:10] 青木: 時期リリースのデモは、勉強会の最後に入れましょう。",
                     "[10:02:18] 森: キキガキの画像レーンを使って、スライドと発言を並べて見せます。"],
             question: "デモの流れを議事録へまとめてください", at: 22, suggestReplacements: true)
-        for (index, misheard, correct, evidence) in [
-            (1, "時期リリース", "次期リリース", "[10:02:10] 青木: 時期リリースのデモは、勉強会の最後に入れましょう。\n次の版のリリースの話なので「次期」"),
-            (2, "キキガキ", "KIKIGAKI", "[10:02:18] 森: キキガキの画像レーンを使って、スライドと発言を並べて見せます。\nこの会議で使っているアプリの名前")
+        for (index, misheard, correct, part, evidence) in [
+            (1, "時期リリース", "次期リリース", nil, "[10:02:10] 青木: 時期リリースのデモは、勉強会の最後に入れましょう。\n次の版のリリースの話なので「次期」"),
+            (2, "キキガキの画像レーン", "KIKIGAKIの画像レーン", ReplacementPair(misheard: "キキガキ", correct: "KIKIGAKI"), "[10:02:18] 森: キキガキの画像レーンを使って、スライドと発言を並べて見せます。\nこの会議で使っているアプリの名前")
         ] {
-            try conversation.recordReplacement(AIReplacementEvent(request: request, index: index, misheard: misheard, correct: correct,
+            try conversation.recordReplacement(AIReplacementEvent(request: request, index: index, misheard: misheard, correct: correct, part: part,
                 evidence: evidence, recordedAt: meetingStart.addingTimeInterval(50)), accepted: true)
         }
         try conversation.receive(AIReceiveEvent(request: request, kind: .answered, recordedAt: meetingStart.addingTimeInterval(55),

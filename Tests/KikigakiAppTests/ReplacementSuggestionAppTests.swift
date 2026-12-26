@@ -28,13 +28,13 @@ extension AppKitTests {
         if let task = session.submissionTaskForTesting { await task.value }
         return try #require(session.aiRecord?.controller.conversation.questions.last?.request)
     }
-    private func suggest(_ session: MeetingSession, _ request: AIRequest, misheard: String, correct: String) throws {
+    private func suggest(_ session: MeetingSession, _ request: AIRequest, misheard: String, correct: String, part: [String] = []) throws {
         let lines = TranscriptRenderer.lines(session.snapshot.utterances, names: session.snapshot.names,
                                               timeline: session.snapshot.timeline)
         let p = request.envelope.participant
         let evidence = try #require(lines.first) + "\nキーで引く話なので聞き違い"
         _ = try ReturnCommand(["replacement", "--session", p.sessionPath, "--request", request.id.uuidString,
-            "--token", p.requestToken, "--misheard", misheard, "--correct", correct])
+            "--token", p.requestToken, "--misheard", misheard, "--correct", correct] + part)
             .execute(input: { Data(evidence.utf8) }, environment: [:])
         session.aiRecord?.controller.scan()
     }
@@ -147,7 +147,7 @@ extension AppKitTests {
         let suggestion = try #require(session.replacementSuggestion(id(request)))
         let list = AIReplacementListView()
         var decided: [String] = []
-        list.onDecide = { decided.append("\($0) \($1.rawValue)") }
+        list.onDecide = { id, decision, _ in decided.append("\(id) \(decision.rawValue)") }
         list.update([suggestion], editable: true)
         list.frame = NSRect(x: 0, y: 0, width: 560, height: list.height(for: 560)); list.layoutSubtreeIfNeeded()
         #expect(list.displayedLines == ["ハッシュアップ → ハッシュマップ [登録][この会議だけ][却下]"])
@@ -160,7 +160,9 @@ extension AppKitTests {
         #expect(capsule.segments.map(\.title) == ["登録", "この会議だけ", "却下"])
         #expect(zip(capsule.segments, capsule.segments.dropFirst()).allSatisfy { $0.frame.maxX == $1.frame.minX })
         #expect(capsule.segments.last?.frame.maxX == capsule.bounds.width)
-        #expect(capsule.segments.map(\.toolTip) == AIDecisionCapsule.tips)
+        // 「登録」は辞書へ書く組を言い切る
+        #expect(capsule.segments.map(\.toolTip) == ["「ハッシュアップ → ハッシュマップ」を辞書へ書き、次の会議からも置き換える"]
+            + AIDecisionCapsule.tips.dropFirst())
         // 決めると次の提案が同じ位置へ詰まるので、ダブルクリックの2回目を受けない
         #expect(capsule.segments.filter { !$0.ignoresMultiClick }.isEmpty)
         // 時刻の列は置かない。根拠の時刻と発言は2行のツールチップで読む
@@ -237,7 +239,7 @@ extension AppKitTests {
         #expect(footer.replacements.toolTip == "未確定の辞書の提案 2件を一覧で見る")
 
         var decided: [String] = [], selected: [String] = []
-        controller.onDecideReplacement = { decided.append("\($0) \($1.rawValue)") }
+        controller.onDecideReplacement = { id, decision, _ in decided.append("\(id) \(decision.rawValue)") }
         footer.onSelect = { selected.append($0) }
         footer.replacements.callback?()
         let popover = try #require(controller.replacementPopover)
@@ -313,6 +315,165 @@ extension AppKitTests {
         #expect(controller.replacementPopover == nil)
         #expect(footer.replacements.isHidden && !footer.hasReplacementSuggestions && !footer.showsReplacementsInMenu)
         #expect(!controller.footerMenu().items.contains { $0.title.hasPrefix("未確定の辞書の提案") })
+    }
+
+    /// 一覧の行の上を、文字の位置から文字の位置までドラッグする。イベントはウィンドウから配る
+    private func drag(_ pair: AIReplacementPair, from: NSPoint, to: NSPoint, steps: Int = 4) throws {
+        let window = try #require(pair.window)
+        func send(_ type: NSEvent.EventType, _ point: NSPoint) throws {
+            window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: pair.convert(point, to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        try send(.leftMouseDown, from)
+        for step in stride(from: 1, through: steps, by: 1) where from != to {
+            let ratio = CGFloat(step) / CGFloat(steps)
+            try send(.leftMouseDragged, NSPoint(x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio))
+        }
+        try send(.leftMouseUp, to)
+    }
+
+    @Test func 登録する部分はAIが選んだ部分から始まりドラッグで直せて返事の下と一覧で共有する() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "ReplacementSuggestionAppTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = session(root)
+        let controller = TranscriptWindowController(shouldReduceMotion: { true }, minutesDefaults: defaults, textDefaults: defaults)
+        let window = try #require(controller.window)
+        window.setFrameAutosaveName("")
+        window.setFrameOrigin(NSPoint(x: 20000, y: 20000)); window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let request = try await submit(session)
+        try suggest(session, request, misheard: "ハッシュアップで持てば", correct: "ハッシュマップで持てば",
+                    part: ["--register-misheard", "ハッシュアップ", "--register-correct", "ハッシュマップ"])
+        controller.apply(session.snapshot)
+        window.contentView?.layoutSubtreeIfNeeded()
+        var decided: [ReplacementPair] = [], selected = 0
+        controller.onDecideReplacement = { _, _, pair in decided.append(pair) }
+        controller.compactFooter.onSelect = { _ in selected += 1 }
+        controller.compactFooter.replacements.callback?()
+        let popover = try #require(controller.replacementPopover)
+        let pair = try #require(popover.list.pairViews.first), capsule = try #require(popover.list.decisionCapsules.first)
+        let reply = try #require(controller.aiRows.values.compactMap { $0 as? AIReplyRow }.first).replacements
+        // 開いたときは、AIが選んだ「ハッシュアップ」だけが濃い。2行とも7文字で同じ幅
+        let initial = pair.partRects
+        #expect(initial.before.count == 1 && initial.after.count == 1)
+        let left = initial.before[0].minX + 1, character = (initial.before[0].width - 2) / 7
+        #expect(abs(character - 13) < 1.5)
+        #expect(capsule.segments[0].toolTip == AIDecisionCapsule.registerTip(.init(misheard: "ハッシュアップ", correct: "ハッシュマップ")))
+        #expect(pair.toolTip?.contains("ドラッグで登録する部分を選び直す") == true)
+        #expect(pair.interactionCursor == .iBeam)
+        try shoot(popover.list.superview?.superview?.superview, "replacement-part-initial")
+        let height = pair.height(for: pair.frame.width)
+
+        // 正しい語の行を右端までドラッグすると、聞き違いの行も同じ範囲になる
+        try drag(pair, from: NSPoint(x: left + 1, y: initial.after[0].midY), to: NSPoint(x: pair.bounds.maxX - 1, y: initial.after[0].midY))
+        #expect(pair.partRects.before[0].width > initial.before[0].width + character * 3)
+        #expect(pair.height(for: pair.frame.width) == height)
+        capsule.segments[0].callback?()
+        #expect(decided.last == .init(misheard: "ハッシュアップで持てば", correct: "ハッシュマップで持てば"))
+        // 返事の下の一覧も同じ範囲になる
+        #expect(reply.pairViews.first?.selection == pair.selection)
+
+        // 逆向きに、行の外まで動かしても選べる。録音中の更新が来ても初期値へ戻さない
+        try drag(pair, from: NSPoint(x: left + character * 8, y: initial.before[0].midY), to: NSPoint(x: left - 30, y: -40))
+        controller.apply(session.snapshot)
+        capsule.segments[0].callback?()
+        #expect(decided.last == .init(misheard: "ハッシュアップで", correct: "ハッシュマップで"))
+        #expect(selected == 0 && popover.isShown)
+
+        // 返事の下ではクリックの行き先が無いが、ドラッグはできる
+        let replyPair = try #require(reply.pairViews.first)
+        #expect(!replyPair.isEnabled && replyPair.interactionCursor == .iBeam)
+        let top = try #require(replyPair.partRects.before.first)
+        try drag(replyPair, from: NSPoint(x: top.minX + 1, y: top.midY), to: NSPoint(x: top.minX + 1 + character * 7, y: top.midY))
+        #expect(replyPair.selection == pair.selection && pair.partRects.before == initial.before)
+
+        // 途中の移動が届かず、離した位置だけが届いてもドラッグとして扱う
+        try drag(pair, from: NSPoint(x: left + 1, y: initial.before[0].midY), to: NSPoint(x: pair.bounds.maxX - 1, y: initial.before[0].midY), steps: 0)
+        #expect(pair.partRects.before[0].width > initial.before[0].width + character * 3 && popover.isShown)
+        try drag(pair, from: NSPoint(x: left + 1, y: initial.before[0].midY), to: NSPoint(x: left + 1 + character * 7, y: initial.before[0].midY))
+        #expect(pair.partRects.before == initial.before)
+
+        // 右クリックから打ち直しを開く。一覧は閉じ、選んでいる部分が入る
+        let rightClick = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let menu = try #require(pair.menu(for: rightClick))
+        #expect(menu.items.map(\.title) == ["語を打ち直して登録…"])
+        var retyped: [ReplacementPair] = []
+        popover.onRetype = { retyped.append($1) }
+        #expect(NSApp.sendAction(try #require(menu.items[0].action), to: menu.items[0].target, from: menu.items[0]))
+        #expect(retyped == [.init(misheard: "ハッシュアップ", correct: "ハッシュマップ")] && !popover.isShown)
+
+        // 動かさずに離せばクリックとして返事の行へ移る
+        controller.compactFooter.replacements.callback?()
+        let again = try #require(controller.replacementPopover), row = try #require(again.list.pairViews.first)
+        try drag(row, from: NSPoint(x: left + 1, y: 10), to: NSPoint(x: left + 1, y: 10))
+        #expect(selected == 1 && !again.isShown)
+
+        // 決めた後は濃い部分を外し、ドラッグも右クリックも受けない
+        try session.decideReplacement(id(request), .registered, registering: .init(misheard: "ハッシュアップ", correct: "ハッシュマップ"))
+        controller.apply(session.snapshot)
+        #expect(replyPair.partRects.before.isEmpty && !replyPair.choosesPart && replyPair.interactionCursor != .iBeam)
+        #expect(replyPair.toolTip?.hasSuffix("辞書に登録した組: ハッシュアップ → ハッシュマップ") == true)
+    }
+
+    @Test func 登録する部分は折り返しても各行に出し選び直しても行の高さを変えない() throws {
+        let words = ReplacementAlignment(.init(misheard: "このコードミラーでビムモードを使って", correct: "このCodeMirrorでVim Modeを使って"))
+        let pair = AIReplacementPair(action: {})
+        pair.set(.init(misheard: "このコードミラーでビムモードを使って", correct: "このCodeMirrorでVim Modeを使って"))
+        pair.choosesPart = true
+        for scale in [CGFloat(1), 2] {
+            pair.scale = scale
+            for width in stride(from: CGFloat(80), through: 480, by: 20) {
+                pair.setPart(words.whole, of: words)
+                pair.frame = NSRect(x: 0, y: 0, width: width, height: pair.height(for: width))
+                let counts = pair.lineCounts(for: width), whole = pair.partRects
+                // 全体を選べば、折り返した全ての行が濃くなる
+                #expect(whole.before.count == counts.before && whole.after.count == counts.after)
+                #expect((whole.before + whole.after).allSatisfy { $0.maxX <= width && $0.maxY <= pair.frame.height }, "\(width)")
+                for lower in 0..<17 {
+                    guard let part = words.selection(dragging: .misheard, over: lower..<lower + 1) else { continue }
+                    pair.setPart(part, of: words)
+                    #expect(pair.height(for: width) == pair.frame.height)
+                    #expect(!pair.partRects.before.isEmpty && !pair.partRects.after.isEmpty)
+                }
+                pair.decided = true
+                #expect(pair.height(for: width) == pair.frame.height)
+                pair.decided = false
+            }
+        }
+        let surface = NSView(frame: NSRect(x: 0, y: 0, width: 232, height: 300))
+        Washi.surface(surface, color: Washi.paper)
+        pair.scale = 1.5
+        pair.setPart(try #require(words.selection(dragging: .misheard, over: 2..<11)), of: words)
+        pair.frame = NSRect(x: 16, y: 16, width: 200, height: pair.height(for: 200))
+        surface.addSubview(pair)
+        try shoot(surface, "replacement-part-wrapped")
+    }
+
+    private func shoot(_ view: NSView?, _ name: String) throws {
+        guard let output = ProcessInfo.processInfo.environment["KIKIGAKI_STATE_CAPTURE"], let view,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: output).appendingPathComponent(name + ".png"))
+    }
+
+    @Test func 一部だけを登録しても会議の文字は戻らず語はほかの箇所にも効く() async throws {
+        let root = try testDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let session = session(root)
+        session.publishForTesting(tokens: [.init(text: "ハッシュアップで持てば時期リリース。", phraseId: 0, start: 0, end: 0.3),
+                                          .init(text: "ハッシュアップは速い。", phraseId: 1, start: 0.5, end: 0.8)],
+                                  speakers: [0, 2], elapsed: 1)
+        let request = try await submit(session)
+        try suggest(session, request, misheard: "ハッシュアップで持てば時期リリース", correct: "ハッシュマップで持てば次期リリース")
+        #expect(texts(session) == ["ハッシュマップで持てば次期リリース。", "ハッシュアップは速い。"])
+        let pair = ReplacementPair(misheard: "ハッシュアップ", correct: "ハッシュマップ")
+        session.update(dictionary: try ReplacementDictionary(entries: [.init(word: pair.correct, variants: [pair.misheard])]))
+        try session.decideReplacement(id(request), .registered, registering: pair)
+        // 辞書に入れなかった「次期リリース」も、この会議では元へ戻らない
+        #expect(texts(session) == ["ハッシュマップで持てば次期リリース。", "ハッシュマップは速い。"])
+        #expect(session.replacementSuggestion(id(request))?.registeredPair == pair)
     }
 
     @Test func 長い語は省かずに折り返し要判断の一覧の幅は変えない() async throws {

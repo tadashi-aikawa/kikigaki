@@ -430,10 +430,11 @@ final class MeetingSession {
         return true
     }
 
-    /// AIの提案への人の決定。登録は辞書ファイルへ書けた後に呼ぶ
-    func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision) throws {
+    /// AIの提案への人の決定。登録は辞書ファイルへ書けた後に、書いた組を渡して呼ぶ。省けば提案の全体
+    func decideReplacement(_ eventID: String, _ decision: AIReplacementSuggestion.Decision,
+                           registering pair: ReplacementPair? = nil) throws {
         guard let controller = aiRecord?.controller else { throw AIError.mismatch }
-        try controller.decideReplacement(eventID, decision)
+        try controller.decideReplacement(eventID, decision, registering: pair)
     }
 
     /// 一覧の「すべてこの会議だけ」。辞書ファイルへは書かない

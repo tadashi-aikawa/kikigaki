@@ -242,6 +242,122 @@ import Testing
         #expect(try conversation.decideMeetingOnly([ids[1]], at: Date()).isEmpty)
     }
 
+    private func longEvent(_ r: AIRequest, part: ReplacementPair?) throws -> AIReplacementEvent {
+        try AIReplacementEvent(request: r, index: 1, misheard: "ハッシュアップで持てば", correct: "ハッシュマップで持てば", part: part,
+                               evidence: evidence, recordedAt: Date(timeIntervalSince1970: 200))
+    }
+
+    @Test func AIが選んだ部分をイベントに残し同じ箇所でなければ全体にする() throws {
+        let r = try request(), part = ReplacementPair(misheard: "ハッシュアップ", correct: "ハッシュマップ")
+        let e = try longEvent(r, part: part)
+        #expect(e.part == part)
+        #expect(try AIInbox.decodeReplacement(AIJSON.encode(e), filename: e.filename, for: r) == e)
+        #expect(try !e.sameContent(as: longEvent(r, part: nil)))
+        // 提案に無い語・食い違う箇所・全体と同じ組は、選ばなかったのと同じ
+        for part in [ReplacementPair(misheard: "ハッシュ真ップ", correct: "ハッシュマップ"), .init(misheard: "ハッシュアップ", correct: "持てば"), e.pair] {
+            #expect(try longEvent(r, part: part).part == nil)
+        }
+        // 選ばなかったイベントにキーは無く、キーの無い旧イベントも読める
+        let whole = try longEvent(r, part: nil)
+        #expect(!String(decoding: try AIJSON.encode(whole), as: UTF8.self).contains("\"part\""))
+        // 提案に含まれない部分へ書き換えた受信箱のファイルは拒む
+        var json = try #require(JSONSerialization.jsonObject(with: AIJSON.encode(e)) as? [String: Any])
+        json["part"] = ["misheard": "金型", "correct": "KANAGATA"]
+        #expect(throws: AIError.mismatch) {
+            try AIInbox.decodeReplacement(JSONSerialization.data(withJSONObject: json), filename: e.filename, for: r)
+        }
+    }
+
+    @Test func 一部だけを登録した提案は全体を当て続け打ち直した語なら外す() throws {
+        let r = try request()
+        func decided(_ pair: ReplacementPair?) throws -> AIConversation {
+            var conversation = AIConversation(meetingID: r.envelope.meetingID)
+            try conversation.append(r)
+            try conversation.recordReplacement(longEvent(r, part: nil), accepted: true)
+            try conversation.update(r.id) { try $0.beginSending(at: Date()); try $0.submitted() }
+            try conversation.decideReplacement("\(r.id)/replacement/1", .registered, registering: pair, at: Date(timeIntervalSince1970: 300))
+            let restored = try AIJSON.decode(AIConversation.self, from: AIJSON.encode(conversation))
+            #expect(restored.replacementSuggestions == conversation.replacementSuggestions)
+            return restored
+        }
+        let part = try decided(.init(misheard: "ハッシュアップ", correct: "ハッシュマップ"))
+        #expect(part.appliedReplacementSuggestions.count == 1 && part.pendingReplacementSuggestions.isEmpty)
+        #expect(AIMarkdown.section(part).contains("→ ハッシュマップで持てば(辞書に登録した組: ハッシュアップ → ハッシュマップ、根拠: "))
+        // 全体の登録は辞書ファイルの組に任せる
+        for pair in [nil, ReplacementPair(misheard: "ハッシュアップで持てば", correct: "ハッシュマップで持てば")] {
+            let whole = try decided(pair)
+            #expect(whole.replacementSuggestions[0].registeredPair == nil && whole.appliedReplacementSuggestions.isEmpty)
+            #expect(AIMarkdown.section(whole).contains("(辞書に登録、根拠: "))
+        }
+        // 提案と違う語を打ったら、提案の置き換えは残さない
+        let retyped = try decided(.init(misheard: "ハッシュアップ", correct: "HashMap"))
+        #expect(retyped.appliedReplacementSuggestions.isEmpty)
+        #expect(AIMarkdown.section(retyped).contains("(辞書に登録した組: ハッシュアップ → HashMap、"))
+        // 却下に組は残らない
+        var rejected = AIReplacementSuggestion(event: try event(r), participant: "迅雷")
+        try rejected.decide(.rejected, registering: .init(misheard: "ア", correct: "マ"), at: Date())
+        #expect(rejected.registeredPair == nil && !rejected.appliesToMeeting)
+        // 依頼を取り消しても、登録したことは変わらない
+        var cancelled = part
+        try cancelled.update(r.id) { try $0.cancel(at: Date()) }
+        #expect(cancelled.appliedReplacementSuggestions.isEmpty)
+        #expect(AIMarkdown.section(cancelled).contains("(辞書に登録した組: "))
+    }
+
+    @Test func 別の提案の前後に出る同じ語にも登録した語が効く() throws {
+        let r = try request()
+        // 通しの試験で出た組。「ミネルバ」を別の提案から登録した後
+        let minerva = try ReplacementDictionary(entries: [.init(word: "ミネルヴァ", variants: ["ミネルバ"])])
+        for part in [nil, ReplacementPair(misheard: "時期リリース", correct: "次期リリース")] {
+            let e = try AIReplacementEvent(request: r, index: 1, misheard: "ミネルバの時期リリースでは", correct: "ミネルバの次期リリースでは",
+                                           part: part, evidence: evidence, recordedAt: Date())
+            var suggestion = AIReplacementSuggestion(event: e, participant: "迅雷")
+            func text() -> String { ReplacementSuggestions.overlay(minerva, with: [suggestion]).apply("ミネルバの時期リリースでは速い").text }
+            #expect(text() == "ミネルヴァの次期リリースでは速い")
+            try suggestion.decide(.meetingOnly, at: Date())
+            #expect(text() == "ミネルヴァの次期リリースでは速い")
+        }
+        // 辞書だけで提案の正しい語になるなら、前後の文字に含まれる短い語で崩さない
+        let git = try ReplacementDictionary(entries: [.init(word: "GitHub Actions", variants: ["GitHubアクション"]), .init(word: "GitHub", variants: ["Git"])])
+        var actions = AIReplacementSuggestion(event: try .init(request: r, index: 1, misheard: "このGitHubアクションを", correct: "このGitHub Actionsを",
+                                                               evidence: evidence, recordedAt: Date()), participant: "迅雷")
+        #expect(ReplacementSuggestions.overlay(git, with: [actions]).apply("このGitHubアクションを").text == "このGitHub Actionsを")
+        try actions.decide(.meetingOnly, at: Date())
+        #expect(ReplacementSuggestions.overlay(git, with: [actions]).apply("このGitHubアクションを").text == "このGitHub Actionsを")
+        // 食い違いに接する文字は語の途中かもしれないので、提案の正しい語を崩さない
+        let hash = try ReplacementDictionary(entries: [.init(word: "Hash", variants: ["ハッシュ"])])
+        #expect(try ReplacementSuggestions.overlay(hash, with: [.init(event: event(r), participant: "迅雷")]).apply("ハッシュアップ").text == "ハッシュマップ")
+    }
+
+    @Test func 一部だけを登録した提案の前後にも後から登録した語が効く() throws {
+        let r = try request()
+        let e = try AIReplacementEvent(request: r, index: 1, misheard: "ビムでコードミラー", correct: "Vimでコードミラー", evidence: evidence, recordedAt: Date())
+        var suggestion = AIReplacementSuggestion(event: e, participant: "迅雷")
+        let dictionary = try ReplacementDictionary(entries: [.init(word: "Vim", variants: ["ビム"]), .init(word: "CodeMirror", variants: ["コードミラー"])])
+        try suggestion.decide(.registered, registering: .init(misheard: "ビム", correct: "Vim"), at: Date())
+        #expect(ReplacementSuggestions.overlay(dictionary, with: [suggestion]).apply("ビムでコードミラーを").text == "VimでCodeMirrorを")
+    }
+
+    @Test func 辞書の語だけで同じ文字になる提案を見分ける() throws {
+        let r = try request(), e = try longEvent(r, part: nil)
+        let dictionary = try ReplacementDictionary(entries: [.init(word: "ハッシュマップ", variants: ["ハッシュアップ"])])
+        #expect(ReplacementSuggestions.covering(e, by: dictionary) == [.init(misheard: "ハッシュアップ", correct: "ハッシュマップ")])
+        #expect(ReplacementSuggestions.covering(e, by: .empty).isEmpty)
+        // 同じ組が何度効いても1組。別の組が効いたら分ける
+        func event(_ misheard: String, _ correct: String) throws -> AIReplacementEvent {
+            try .init(request: r, index: 1, misheard: misheard, correct: correct, evidence: evidence, recordedAt: Date())
+        }
+        let two = try ReplacementDictionary(entries: [.init(word: "Vim", variants: ["ビム"]), .init(word: "CodeMirror", variants: ["コードミラー"])])
+        #expect(try ReplacementSuggestions.covering(event("ビムとビム", "VimとVim"), by: two) == [.init(misheard: "ビム", correct: "Vim")])
+        #expect(try ReplacementSuggestions.covering(event("ビムとコードミラー", "VimとCodeMirror"), by: two).count == 2)
+        let partial = try ReplacementDictionary(entries: [.init(word: "保てば", variants: ["持てば"])])
+        #expect(ReplacementSuggestions.covering(e, by: partial).isEmpty)
+        #expect(throws: (any Error).self) {
+            try ReplacementSuggestions.check(e, dictionary: dictionary, existing: [], originals: ["ハッシュアップで持てば"], lines: lines)
+        }
+        try ReplacementSuggestions.check(e, dictionary: partial, existing: [], originals: ["ハッシュアップで持てば"], lines: lines)
+    }
+
     @Test func キーの既定とmanifest互換と型を検証する() throws {
         let old = ResolvedAIConfig(config: AIConfig(), home: URL(fileURLWithPath: "/tmp"))
         let enabled = ResolvedAIConfig(config: AIConfig(suggestReplacements: true), home: URL(fileURLWithPath: "/tmp"))

@@ -174,6 +174,7 @@ KIKIGAKI_DEBUG_DIARIZATION=on KIKIGAKI_DEBUG_REPLAY_REALTIME=1 \
     - 切り出し: 開始シートは四辺を32px切る。`earphones.webp` はその上端から524px。フッターは幅479ptで撮り、左12px・上2pxから934×100px。`next-meeting` は左32px・上28pxから760×228px。`screen-lane` とメニュー、AIエージェントとのやりとり、`dictionary-register` と `speaker-filter` は切らない
         - `screen-lane-expanded`: 上350pxから1318×1082px。森の発言から、開いたトレイの次の画像まで
         - `screen-lane-wide`: 上端から2080×1178px。「+2枚」のトレイまでで、下の「最新の発言へ」を写さない
+        - `teaser-replacements`: `ai-replacements` の上130pxから1200×860px。サイトのトップで使う
     - 変換: `cwebp -q 92 -m 6 -sharp_yuv`。`site/public/captures/` へ置く
         - メニューは `-exact` を足し、角の透明な所を保つ
 - `KIKIGAKI_PROMPT_HINT_HOVER=1 swift test --filter PromptHintHoverTests`: 本物の書き起こし窓へシートを付け、実カーソルを移動して毎回付く指示の標準ツールチップを確かめる。

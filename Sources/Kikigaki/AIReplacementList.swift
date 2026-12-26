@@ -1,6 +1,37 @@
 import AppKit
 import KikigakiCore
 
+/// 提案ごとの、辞書へ登録する部分。返事の下の一覧と「要判断」の一覧が同じ範囲を出す。
+/// 人がドラッグで直した範囲は、録音中の更新で初期値へ戻さない。会議の記録には残さない
+@MainActor
+final class AIReplacementSelections {
+    struct Entry {
+        let alignment: ReplacementAlignment
+        var selection: ReplacementAlignment.Selection
+        var pair: ReplacementPair { alignment.pair(for: selection) }
+    }
+    private var entries: [String: Entry] = [:]
+    private let lists = NSHashTable<AIReplacementListView>.weakObjects()
+
+    /// 初期値は提案したAIが選んだ部分。選んでいなければ提案の全体
+    func entry(for event: AIReplacementEvent) -> Entry {
+        if let entry = entries[event.eventID] { return entry }
+        let alignment = ReplacementAlignment(event.pair)
+        let entry = Entry(alignment: alignment, selection: event.part.flatMap(alignment.selection(for:)) ?? alignment.whole)
+        entries[event.eventID] = entry
+        return entry
+    }
+    func select(_ selection: ReplacementAlignment.Selection, for event: AIReplacementEvent) {
+        var entry = entry(for: event)
+        guard entry.selection != selection else { return }
+        entry.selection = selection
+        entries[event.eventID] = entry
+        lists.allObjects.forEach { $0.refreshParts() }
+    }
+    func add(_ list: AIReplacementListView) { lists.add(list) }
+    func remove(_ list: AIReplacementListView) { lists.remove(list) }
+}
+
 /// AIの行の下に並べる置換辞書の提案。仕様は docs/ai-participant.md の「置換辞書の提案」
 ///
 /// 提案はその会議にだけ当たっている。「登録」で辞書ファイルへ書き、「この会議だけ」で辞書へ書かずにそのまま残し、
@@ -9,10 +40,20 @@ import KikigakiCore
 /// 1件は変更前と変更後の2行で、語は省かずに折り返す。決める前に何へ置き換わるのかを必ず読めるようにするため
 final class AIReplacementListView: NSView {
     override var isFlipped: Bool { true }
-    var onDecide: ((String, AIReplacementSuggestion.Decision) -> Void)?
+    /// イベントIDと決定と、提案のうち登録する部分
+    var onDecide: ((String, AIReplacementSuggestion.Decision, ReplacementPair) -> Void)?
     /// 2行のクリック。フッターの一覧で、提案が付いた返事の行へ移るときだけ渡す
     var onSelect: ((AIReplacementSuggestion) -> Void)? {
-        didSet { lines.forEach { $0.pair.jumpsToReply = onSelect != nil } }
+        didSet { lines.forEach { $0.pair.jumpsToReply = onSelect != nil }; refreshParts() }
+    }
+    /// 2行の右クリックの「語を打ち直して登録…」。提案と、いま選んでいる部分を渡す
+    var onRetype: ((AIReplacementSuggestion, ReplacementPair) -> Void)?
+    /// 登録する部分。同じ会議を出すほかの一覧と共有する
+    var selections = AIReplacementSelections() {
+        didSet {
+            guard oldValue !== selections else { return }
+            oldValue.remove(self); selections.add(self); refreshParts()
+        }
     }
     /// 検証用
     var headingTitle: String { heading.title }
@@ -43,6 +84,7 @@ final class AIReplacementListView: NSView {
 
     init() {
         super.init(frame: .zero)
+        selections.add(self)
         addSubview(heading)
         // 提案の行は語だけを読むので、見出しは別の要素として読ませ、何の一覧かを分かるようにする
         heading.setAccessibilityElement(true)
@@ -71,32 +113,60 @@ final class AIReplacementListView: NSView {
             let index = lines.count
             let line = Line(decide: { [weak self] in self?.decide(index, $0) }, select: { [weak self] in self?.select(index) })
             line.pair.jumpsToReply = onSelect != nil
+            line.pair.onSelectPart = { [weak self] selection in
+                guard let self, index < self.suggestions.count else { return }
+                self.selections.select(selection, for: self.suggestions[index].event)
+            }
+            line.pair.onRetype = { [weak self] in
+                guard let self, index < self.suggestions.count else { return }
+                self.onRetype?(self.suggestions[index], self.selections.entry(for: self.suggestions[index].event).pair)
+            }
             line.views.forEach(addSubview)
             lines.append(line)
             applyScale(to: line)
         }
         for (index, line) in lines.enumerated() {
             guard index < suggestions.count else { line.views.forEach { $0.isHidden = true }; continue }
-            let suggestion = suggestions[index], event = suggestion.event
-            line.pair.set(misheard: event.misheard, correct: event.correct)
-            line.pair.decided = suggestion.decision != .pending
-            // 根拠の時刻と発言を読める。録音中の更新で同じ文を設定し直すと、ツールチップの表示待ちが振り出しに戻る。
-            // 変わったときだけ設定する
-            let tip = "\(suggestion.participant)の提案 · \(suggestion.evidenceLine)"
-            if line.pair.toolTip != tip { line.pair.toolTip = tip }
-            line.pair.setAccessibilityLabel("\(event.misheard)を\(event.correct)へ")
-            line.status.stringValue = suggestion.label
+            let suggestion = suggestions[index]
             let buttons = editable && suggestion.decision == .pending
+            line.pair.set(suggestion.event.pair)
+            line.pair.decided = suggestion.decision != .pending
+            line.pair.choosesPart = buttons
+            line.status.stringValue = suggestion.label
             line.pair.isHidden = false
             line.decisions.isHidden = !buttons
             line.status.isHidden = buttons
         }
+        refreshParts()
         needsLayout = true
+    }
+
+    /// 登録する部分と、それを読むツールチップと読み上げを合わせる
+    fileprivate func refreshParts() {
+        for (line, suggestion) in zip(lines, suggestions) {
+            let event = suggestion.event, entry = selections.entry(for: event)
+            line.pair.setPart(entry.selection, of: entry.alignment)
+            // 根拠の時刻と発言を読める。録音中の更新で同じ文を設定し直すと、ツールチップの表示待ちが振り出しに戻る。
+            // 変わったときだけ設定する
+            var tip = "\(suggestion.participant)の提案 · \(suggestion.evidenceLine)"
+            var label = "\(event.misheard)を\(event.correct)へ"
+            if line.pair.choosesPart {
+                tip += "\nドラッグで登録する部分を選び直す" + (onSelect == nil ? "" : "。クリックで返事の行へ移る")
+                label += "、登録する部分は\(entry.pair.misheard)を\(entry.pair.correct)へ"
+            } else if let registered = suggestion.registeredPair {
+                tip += "\n辞書に登録した組: \(registered.text)"
+            }
+            if line.pair.toolTip != tip { line.pair.toolTip = tip }
+            line.pair.setAccessibilityLabel(label)
+            let registerTip = AIDecisionCapsule.registerTip(entry.pair)
+            if let register = line.decisions.segments.first, register.toolTip != registerTip { register.toolTip = registerTip }
+        }
     }
 
     private func decide(_ index: Int, _ decision: AIReplacementSuggestion.Decision) {
         guard index < suggestions.count else { return }
-        onDecide?(suggestions[index].event.eventID, decision)
+        let event = suggestions[index].event
+        onDecide?(event.eventID, decision, selections.entry(for: event).pair)
     }
 
     /// 検証用に公開する
@@ -210,11 +280,32 @@ final class AIReplacementListView: NSView {
 
 /// 提案の変更前と変更後を、diffのように「−」「+」の2行で出す。語は省かずに折り返す。
 /// 未確定の間だけ、変更前を朱の、変更後を青緑のごく薄い背景にする。色の付いた行だけがまだ決めていない提案になる。
-/// 返事の行へ移れるときだけ、マウスを載せると陰と下線を出し、カーソルを手の形にする
+/// 決められる間は、辞書へ登録する部分だけを濃くし、ドラッグで選び直せる。片方の行で選ぶと、もう片方も同じ範囲になる。
+/// 返事の行へ移れるときだけ、マウスを載せると陰を出す
 final class AIReplacementPair: HoverButton {
     override var isFlipped: Bool { true }
-    private(set) var text = ""
-    private var misheard = "", correct = ""
+    var text: String { pair.text }
+    private var pair = ReplacementPair(misheard: "", correct: "")
+    private var words: ReplacementAlignment?
+    private(set) var selection: ReplacementAlignment.Selection?
+    /// 登録する部分を選び直せるか。まだ決めていない提案を、決められる一覧に出しているとき
+    var choosesPart = false {
+        didSet {
+            guard oldValue != choosesPart else { return }
+            drag = nil; needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    var onSelectPart: ((ReplacementAlignment.Selection) -> Void)?
+    var onRetype: (() -> Void)?
+    private struct Drag {
+        let side: ReplacementAlignment.Side
+        let origin: NSPoint
+        /// 押した位置に最も近い書記素の境目
+        let anchor: Int
+        var moved = false
+    }
+    private var drag: Drag?
     var scale: CGFloat = 1 { didSet { if oldValue != scale { needsDisplay = true } } }
     /// 決めた後は背景の色を外し、変更後の語も細字にする
     var decided = false { didSet { if oldValue != decided { needsDisplay = true } } }
@@ -234,10 +325,17 @@ final class AIReplacementPair: HoverButton {
     required init?(coder: NSCoder) { fatalError() }
     @objc private func pressed() { onClick() }
 
-    func set(misheard: String, correct: String) {
-        guard misheard != self.misheard || correct != self.correct else { return }
-        self.misheard = misheard; self.correct = correct
-        text = "\(misheard) → \(correct)"
+    func set(_ pair: ReplacementPair) {
+        guard pair != self.pair else { return }
+        self.pair = pair
+        // 行の部品は使い回す。別の提案に替わったら、前の提案の範囲とドラッグを持ち越さない
+        words = nil; selection = nil; drag = nil
+        needsDisplay = true
+    }
+    func setPart(_ part: ReplacementAlignment.Selection, of words: ReplacementAlignment) {
+        self.words = words
+        guard part != selection else { return }
+        selection = part
         needsDisplay = true
     }
 
@@ -249,47 +347,148 @@ final class AIReplacementPair: HoverButton {
     /// 2行の間
     private static let gap: CGFloat = 1
 
+    private func string(_ side: ReplacementAlignment.Side) -> String { side == .misheard ? pair.misheard : pair.correct }
+
     /// 押せない間も文字は薄くしない。読むための行なので。
-    /// `bold` は正しい語を太字にするか。省くと、未確定の間だけ太字にする
-    func word(_ string: String, after: Bool, underline: Bool = false, bold: Bool? = nil) -> NSAttributedString {
+    /// 選べる間は、登録する部分だけを墨にし、正しい語は太字にもする
+    private func attributed(_ side: ReplacementAlignment.Side) -> NSMutableAttributedString {
+        let string = string(side), after = side == .correct
+        let regular = NSFont.systemFont(ofSize: 13 * scale), semibold = NSFont.systemFont(ofSize: 13 * scale, weight: .semibold)
         let paragraph = NSMutableParagraphStyle()
-        // 語の境目で折り返し、1語が欄に収まらないときは語の途中でも折り返す
-        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.lineBreakMode = .byClipping
         paragraph.minimumLineHeight = lineHeight; paragraph.maximumLineHeight = lineHeight
-        let bold = after && (bold ?? !decided)
-        var attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13 * scale, weight: bold ? .semibold : .regular),
-            .foregroundColor: after ? Washi.ink : Washi.muted, .paragraphStyle: paragraph]
-        if underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue; attributes[.underlineColor] = Washi.muted }
-        return NSAttributedString(string: string, attributes: attributes)
+        let part = partRange(side)
+        let value = NSMutableAttributedString(string: string, attributes: [
+            .font: after && !decided && part == nil ? semibold : regular,
+            .foregroundColor: !after ? Washi.muted : part == nil ? Washi.ink : Washi.tentative, .paragraphStyle: paragraph])
+        if let part { value.addAttributes([.font: after ? semibold : regular, .foregroundColor: Washi.ink], range: part) }
+        return value
     }
-    private func wordHeight(_ string: String, after: Bool, width: CGFloat) -> CGFloat {
-        let size = NSSize(width: max(1, width - wordLeft - wordRight), height: .greatestFiniteMagnitude)
-        // 正しい語は太字と細字の高い方で測る。決める前後で行の高さを変えず、どちらの太さでも末尾を欠かさないため。
-        // 太字の方が多く折り返すとは限らない
-        let weights: [Bool] = after ? [true, false] : [false]
-        let measured = weights.map {
-            ceil(word(string, after: after, bold: $0).boundingRect(with: size, options: [.usesLineFragmentOrigin]).height)
-        }.max() ?? 0
-        return max(lineHeight, measured)
+
+    /// 折り返した各行の、UTF-16の範囲。語の境目で折り返し、1語が欄に収まらないときは語の途中でも折り返す。
+    /// 正しい語は、いつも全体を太字にした幅で決める。登録する部分を選び直しても決めた後も、折り返しと行の高さを変えないため
+    private func lines(_ side: ReplacementAlignment.Side, width: CGFloat) -> [NSRange] {
+        let string = string(side) as NSString
+        let font = NSFont.systemFont(ofSize: 13 * scale, weight: side == .correct ? .semibold : .regular)
+        let setter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: string as String, attributes: [.font: font]))
+        let available = Double(max(1, width - wordLeft - wordRight))
+        var lines: [NSRange] = []
+        var start = 0
+        while start < string.length {
+            // 欄が1文字より狭くても、書記素の途中では切らずに進める
+            let least = NSMaxRange(string.rangeOfComposedCharacterSequence(at: start)) - start
+            let count = max(least, CTTypesetterSuggestLineBreak(setter, start, available))
+            lines.append(NSRange(location: start, length: count))
+            start += count
+        }
+        return lines.isEmpty ? [NSRange(location: 0, length: 0)] : lines
     }
-    private func heights(for width: CGFloat) -> (before: CGFloat, after: CGFloat) {
-        (wordHeight(misheard, after: false, width: width), wordHeight(correct, after: true, width: width))
+    private func rects(for width: CGFloat) -> (before: NSRect, after: NSRect) {
+        let before = NSRect(x: 0, y: 0, width: width, height: CGFloat(lines(.misheard, width: width).count) * lineHeight)
+        return (before, NSRect(x: 0, y: before.maxY + Self.gap, width: width,
+                               height: CGFloat(lines(.correct, width: width).count) * lineHeight))
     }
-    func height(for width: CGFloat) -> CGFloat {
-        let heights = heights(for: width)
-        return heights.before + Self.gap + heights.after
-    }
+    func height(for width: CGFloat) -> CGFloat { rects(for: width).after.maxY }
     /// 検証用。変更前と変更後が、その幅で何行に折り返されるか
     func lineCounts(for width: CGFloat) -> (before: Int, after: Int) {
-        let heights = heights(for: width)
-        return (Int((heights.before / lineHeight).rounded()), Int((heights.after / lineHeight).rounded()))
+        (lines(.misheard, width: width).count, lines(.correct, width: width).count)
+    }
+
+    /// 登録する部分のUTF-16の範囲。選べない間はnil
+    private func partRange(_ side: ReplacementAlignment.Side) -> NSRange? {
+        guard choosesPart, let selection else { return nil }
+        let offsets = Self.offsets(string(side)), range = selection[side]
+        guard range.upperBound < offsets.count else { return nil }
+        return NSRange(location: offsets[range.lowerBound], length: offsets[range.upperBound] - offsets[range.lowerBound])
+    }
+    /// 書記素の境目ごとのUTF-16の位置。先頭の0から末尾まで
+    private static func offsets(_ string: String) -> [Int] {
+        string.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1.utf16.count) }
+    }
+
+    /// 折り返した各行のうち、登録する部分の矩形
+    private func partRects(_ side: ReplacementAlignment.Side, in rect: NSRect) -> [NSRect] {
+        guard let part = partRange(side) else { return [] }
+        let text = attributed(side)
+        return lines(side, width: rect.width).enumerated().compactMap { index, line in
+            guard let range = part.intersection(line), range.length > 0 else { return nil }
+            let typeset = CTLineCreateWithAttributedString(text.attributedSubstring(from: line))
+            let left = CTLineGetOffsetForStringIndex(typeset, range.location - line.location, nil)
+            let right = CTLineGetOffsetForStringIndex(typeset, NSMaxRange(range) - line.location, nil)
+            return NSRect(x: wordLeft + left - scale, y: rect.minY + CGFloat(index) * lineHeight,
+                          width: right - left + 2 * scale, height: lineHeight)
+        }
+    }
+    /// 検証用。登録する部分の、変更前と変更後の矩形
+    var partRects: (before: [NSRect], after: [NSRect]) {
+        let rects = rects(for: bounds.width)
+        return (partRects(.misheard, in: rects.before), partRects(.correct, in: rects.after))
+    }
+
+    /// 点に最も近い書記素の境目。行の外の点は、その側の端の行と端の文字に寄せる
+    private func boundary(at point: NSPoint, _ side: ReplacementAlignment.Side) -> Int {
+        let rects = rects(for: bounds.width), rect = side == .misheard ? rects.before : rects.after
+        let lines = lines(side, width: bounds.width)
+        let line = lines[min(max(Int(((point.y - rect.minY) / lineHeight).rounded(.down)), 0), lines.count - 1)]
+        let typeset = CTLineCreateWithAttributedString(attributed(side).attributedSubstring(from: line))
+        let found = CTLineGetStringIndexForPosition(typeset, CGPoint(x: point.x - wordLeft, y: 0))
+        let position = line.location + min(max(found, 0), line.length)
+        let offsets = Self.offsets(string(side))
+        return offsets.indices.min { abs(offsets[$0] - position) < abs(offsets[$1] - position) } ?? 0
+    }
+
+    // 選べる間は、NSButtonの押下の追跡を使わない。ドラッグは登録する部分の選び直し、動かさずに離せばクリックとして扱う
+    override func mouseDown(with event: NSEvent) {
+        guard choosesPart else { return super.mouseDown(with: event) }
+        if event.modifierFlags.contains(.control), let menu = menu(for: event) {
+            return NSMenu.popUpContextMenu(menu, with: event, for: self)
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        let side: ReplacementAlignment.Side = point.y < rects(for: bounds.width).after.minY ? .misheard : .correct
+        drag = Drag(side: side, origin: point, anchor: boundary(at: point, side))
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard drag != nil else { return super.mouseDragged(with: event) }
+        extendDrag(to: event)
+    }
+    private func extendDrag(to event: NSEvent) {
+        guard let drag else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        // クリックのつもりの手ぶれで選び直さない
+        guard drag.moved || hypot(point.x - drag.origin.x, point.y - drag.origin.y) >= 4 else { return }
+        self.drag?.moved = true
+        let head = boundary(at: point, drag.side)
+        guard let part = words?.selection(dragging: drag.side, over: min(head, drag.anchor)..<max(head, drag.anchor)),
+              part != selection else { return }
+        onSelectPart?(part)
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard drag != nil else { return super.mouseUp(with: event) }
+        // 素早く動かすと、最後の移動は離した位置でしか届かない
+        extendDrag(to: event)
+        let moved = drag?.moved ?? true
+        drag = nil
+        if !moved, isEnabled { pressed() }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard choosesPart else { return super.menu(for: event) }
+        let menu = NSMenu()
+        menu.addItem(withTitle: "語を打ち直して登録…", action: #selector(retypePressed), keyEquivalent: "").target = self
+        return menu
+    }
+    @objc private func retypePressed() { onRetype?() }
+
+    override var interactionCursor: NSCursor { choosesPart ? .iBeam : super.interactionCursor }
+    override func resetCursorRects() {
+        guard choosesPart else { return super.resetCursorRects() }
+        // 返事の行へ移れない一覧では押せないが、ドラッグはできる
+        discardCursorRects()
+        let rect = bounds.intersection(visibleRect)
+        if !rect.isEmpty && !rect.isNull { addCursorRect(rect, cursor: .iBeam) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let heights = heights(for: bounds.width)
-        let before = NSRect(x: 0, y: 0, width: bounds.width, height: heights.before)
-        let after = NSRect(x: 0, y: heights.before + Self.gap, width: bounds.width, height: heights.after)
+        let (before, after) = rects(for: bounds.width)
         if isHovered {
             Washi.shade.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3).fill()
@@ -298,18 +497,29 @@ final class AIReplacementPair: HoverButton {
             Washi.replacementBefore.setFill(); NSBezierPath(roundedRect: before, xRadius: 3, yRadius: 3).fill()
             Washi.replacementAfter.setFill(); NSBezierPath(roundedRect: after, xRadius: 3, yRadius: 3).fill()
         }
-        draw("−", misheard, after: false, in: before, mark: decided ? Washi.muted : Washi.red)
-        draw("+", correct, after: true, in: after, mark: decided ? Washi.muted : Washi.replacementAfterMark)
+        for (side, rect, color) in [(ReplacementAlignment.Side.misheard, before, Washi.replacementBeforePart),
+                                    (.correct, after, Washi.replacementAfterPart)] {
+            color.setFill()
+            partRects(side, in: rect).forEach { NSBezierPath(roundedRect: $0, xRadius: 2, yRadius: 2).fill() }
+        }
+        draw("−", .misheard, in: before, mark: decided ? Washi.muted : Washi.red)
+        draw("+", .correct, in: after, mark: decided ? Washi.muted : Washi.replacementAfterMark)
     }
-    private func draw(_ sign: String, _ string: String, after: Bool, in rect: NSRect, mark: NSColor) {
+    private func draw(_ sign: String, _ side: ReplacementAlignment.Side, in rect: NSRect, mark: NSColor) {
         let attributes: [NSAttributedString.Key: Any] = [.font: Washi.monospacedFont(ofSize: 12 * scale),
                                                          .foregroundColor: mark]
         let size = (sign as NSString).size(withAttributes: attributes)
         (sign as NSString).draw(at: NSPoint(x: (markWidth - size.width) / 2, y: rect.minY + (lineHeight - size.height) / 2),
                                 withAttributes: attributes)
-        word(string, after: after, underline: isHovered)
-            .draw(with: NSRect(x: wordLeft, y: rect.minY, width: max(1, rect.width - wordLeft - wordRight), height: rect.height),
-                  options: [.usesLineFragmentOrigin])
+        let text = attributed(side)
+        // 行の高さを広げた分の余白は文字の上にだけ付く。濃い部分の中で文字が下へ寄って見えるので、半分を下へ回す
+        let font = NSFont.systemFont(ofSize: 13 * scale)
+        let lift = (lineHeight - (font.ascender - font.descender)) / 2
+        for (index, line) in lines(side, width: rect.width).enumerated() {
+            text.attributedSubstring(from: line).draw(
+                with: NSRect(x: wordLeft, y: rect.minY + CGFloat(index) * lineHeight - lift, width: rect.width, height: lineHeight),
+                options: [.usesLineFragmentOrigin])
+        }
     }
 }
 
@@ -317,7 +527,9 @@ final class AIReplacementPair: HoverButton {
 /// 一覧の見出しの「すべてこの会議だけ」も、決める操作だと分かるよう同じ輪郭の1区画で出す
 final class AIDecisionCapsule: NSView {
     static let titles = ["登録", "この会議だけ", "却下"]
-    /// 決める前に本文への効き目を確かめられるよう、ツールチップで言い切る
+    /// 決める前に本文への効き目を確かめられるよう、ツールチップで言い切る。
+    /// 「登録」は、選んだ部分に合わせて一覧が `registerTip` へ差し替える
+    static func registerTip(_ pair: ReplacementPair) -> String { "「\(pair.text)」を辞書へ書き、次の会議からも置き換える" }
     static let tips = ["辞書へ書き、次の会議からも置き換える",
                        "辞書へは書かず、この会議だけ置き換えたままにする",
                        "この会議でも元の文字へ戻し、AIに同じ提案をさせない"]
@@ -422,10 +634,12 @@ final class AIDecisionSegment: HoverButton {
 /// 決めた提案は一覧から消える。0件になったら呼び出し側が閉じる。
 @MainActor
 final class AIReplacementPopover: NSObject {
-    var onDecide: ((String, AIReplacementSuggestion.Decision) -> Void)? {
+    var onDecide: ((String, AIReplacementSuggestion.Decision, ReplacementPair) -> Void)? {
         get { list.onDecide }
         set { list.onDecide = newValue }
     }
+    /// 行の右クリックの「語を打ち直して登録…」。シートを出すので、一覧は閉じてから渡す
+    var onRetype: ((AIReplacementSuggestion, ReplacementPair) -> Void)?
     /// 見出しの「すべてこの会議だけ」。クリックした時点で一覧に並んでいた提案のイベントIDを渡す。スクロールで隠れた行も含む。
     /// その後に届いた提案は巻き込まない。確認は挟まない。本文への当たり方は未確定と変わらないため
     var onDecideAll: (([String]) -> Void)?
@@ -496,6 +710,10 @@ final class AIReplacementPopover: NSObject {
         list.onSelect = { [weak self] suggestion in
             self?.onSelect?(suggestion.event.requestID.uuidString + "/reply")
             self?.close()
+        }
+        list.onRetype = { [weak self] suggestion, pair in
+            self?.close()
+            self?.onRetype?(suggestion, pair)
         }
     }
 

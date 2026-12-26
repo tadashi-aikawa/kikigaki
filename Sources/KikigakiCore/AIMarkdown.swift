@@ -98,7 +98,10 @@ public enum AIMarkdown {
                 // 返事の行が出ない依頼の提案は本文に当てていないので、「未確定」「この会議だけ」と書かない。
                 // 「この会議だけ」と決めた後に依頼を取り消した場合も当てていない。
                 // 未確定は本文に当てていることも書く。「この会議だけ」と決めた提案と見分ける
-                let label = suggestion.appliesToMeeting && !applied.contains(event.eventID) ? "当てていない"
+                // 提案の一部か打ち直した語を登録したときは、辞書に入れた組も書く
+                let label = suggestion.decision == .registered
+                    ? suggestion.label + (suggestion.registeredPair.map { "した組: \($0.text)" } ?? "")
+                    : suggestion.appliesToMeeting && !applied.contains(event.eventID) ? "当てていない"
                     : suggestion.decision == .pending ? "未確定、この会議に当てた" : suggestion.label
                 lines.append("- 辞書の提案: \(event.misheard) → \(event.correct)(\(label)、根拠: \(oneLine(event.evidence.trimmingCharacters(in: .whitespacesAndNewlines))))")
             }
