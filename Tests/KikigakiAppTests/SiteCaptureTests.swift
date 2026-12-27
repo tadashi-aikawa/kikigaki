@@ -13,7 +13,7 @@ extension AppKitTests {
 /// - `KIKIGAKI_SITE_MENU=1`: 画面の記録のメニューも撮る。本物のメニューを画面に出すので、撮る間はMacへ触らない
 /// - 切り出しとWebPへの変換は撮影の後に行う。手順は docs/dev-flags.md の「テスト」
 @Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct SiteCaptureTests {
-    private let display = ScreenDisplay(id: 1, name: "Built-in Retina Display", points: CGSize(width: 1512, height: 982), menuBarFraction: 0.03)
+    private let display = ScreenDisplay(id: 1, name: "Built-in Retina Display", points: CGSize(width: 1512, height: 982), menuBarFraction: 0.03, isLaptop: true)
     private var output: URL? {
         ProcessInfo.processInfo.environment["KIKIGAKI_SITE_CAPTURE"].map { URL(fileURLWithPath: $0) }
     }
@@ -82,6 +82,21 @@ extension AppKitTests {
         try write(view, rect: scroll.documentVisibleRect, name: "next-meeting")
     }
 
+    /// 開始シートのディスプレイの画像。`KIKIGAKI_SITE_SLIDES` の最初の1枚を、全画面のスライドのように上下を黒くして収める。無ければアイコンのまま撮る。
+    private static func previewImage(for display: ScreenDisplay) -> CGImage? {
+        guard let folder = ProcessInfo.processInfo.environment["KIKIGAKI_SITE_SLIDES"],
+              let name = try? FileManager.default.contentsOfDirectory(atPath: folder).filter({ $0.hasSuffix(".webp") }).sorted().first,
+              let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: folder).appendingPathComponent(name) as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let size = display.points
+        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        let height = size.width * CGFloat(image.height) / CGFloat(image.width)
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: (size.height - height) / 2, width: size.width, height: height))
+        return context.makeImage()
+    }
+
     /// 開始シートを、前回の撮影と同じ「相談」と「議事録」の宛先で開く。
     private func startSheet(root: URL, nextMeetings: [NextMeeting] = []) throws -> (StartSheet, () -> Void) {
         let consult = avatar("相談").map { "avatar = \"\($0)\"\n" } ?? ""
@@ -119,6 +134,9 @@ extension AppKitTests {
                                nextMeetings: nextMeetings,
                                defaults: defaults, systemAudioMode: .include,
                                screenDisplays: [display], screenDisplayName: display.name,
+                               screenPreviewLoader: { [display] _, show in
+                                   if let image = Self.previewImage(for: display) { show(display.id, image) }
+                               },
                                outputKind: { .builtInSpeaker }, microphoneName: { "USB MICROPHONE" })
         let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 900),
                               styleMask: [.titled], backing: .buffered, defer: false)

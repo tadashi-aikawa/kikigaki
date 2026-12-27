@@ -146,6 +146,7 @@ KIKIGAKI_DEBUG_DIARIZATION=on KIKIGAKI_DEBUG_REPLAY_REALTIME=1 \
 - `KIKIGAKI_TEST_SPEECH=1 swift test --filter DiarizationTests`: 通常はスキップする実Apple Speechの結合テストも実行できます。マイクを使わず無音を入力し、話者モデルの呼出ゼロ・会議ごとの切替を確認します。
 - `KIKIGAKI_TEST_AUDIO_OUTPUT=1 swift test --filter UtterancePlaybackAppTests`: 通常はスキップする発言の再生の結合テストも実行する。音声の出力装置が要り、無音のWAVを実際に流して、切替・自動停止・古い完了通知の破棄を確かめる。仕様は [発言ごとの音声再生](utterance-playback.md)
 - 環境変数 `KIKIGAKI_TEST_DIARIZATION=1 swift test --filter SpeakerDiarizerTests`: 実モデルで短い入力とchunk境界の末尾処理を確かめる。初回はモデルを取得する
+- `KIKIGAKI_TEST_SCREEN_PREVIEW=1 swift test --filter StartSheetTests`: 通常はスキップする、実機のディスプレイを撮る開始シートのプレビューの確認も実行する。実行する端末に画面収録の許可が要る。`KIKIGAKI_START_SHEET_CAPTURE` を添えると、実際の画面が写ったシートも撮るので、画像を外へ出さない
 - 開始シートの見た目は `KIKIGAKI_START_SHEET_CAPTURE=<出力先> swift test --filter StartSheetTests` でPNGへ撮り、モックと突き合わせます。
 - 手動宛先とフッターは `KIKIGAKI_VOICE_CAPTURE=<出力先> swift test --filter DestinationFooterTests` で撮ります。
     - 解像度: 1ptあたり1pxと2pxで撮る。2xの画像名には `-2x` を付ける。
@@ -154,6 +155,7 @@ KIKIGAKI_DEBUG_DIARIZATION=on KIKIGAKI_DEBUG_REPLAY_REALTIME=1 \
 - 利用者向けサイトの画像は `KIKIGAKI_SITE_CAPTURE=<出力先> swift test --filter SiteCaptureTests` で撮る。開始シート・フッター・画像レーン・画面の記録のメニュー・AIエージェントとのやりとり・録音と書き起こしの操作を2倍の画素のPNGへ書き出す。
     - 入力: `KIKIGAKI_SITE_AVATARS=<フォルダ>` に宛先のアバター `相談.webp` `議事録.webp`、`KIKIGAKI_SITE_SLIDES=<フォルダ>` に画像レーンへ写す画面の `.webp` を名前順に6枚置く。写す画面は公開してよいものだけにする
         - 画面の素材: 公開しているスライド `tadashi-aikawa/open-slide-slides` の `kikigaki-intro` の2・4・6・7・8・10枚目。クリックで出す要素を全部出した形を1920×1080で書き出す。名前順で読むので、`02.webp` `04.webp` のようにページ番号を2桁で付ける。ウィンドウ名の「KIKIGAKI — 声をすべてドキュメントに」はこのデッキの題
+        - 開始シートのディスプレイの画像: `KIKIGAKI_SITE_SLIDES` の名前順で最初の1枚を、全画面のスライドのように上下を黒くして使う
     - ディスプレイ名: 内蔵ディスプレイの `Built-in Retina Display` に固定する。実機の外付けディスプレイの型番を写さない
     - 開始シートのラジオとチェックは、アプリを前面に出さずに操作中の青で描く。撮影の指定があるときだけ、開始シートのウィンドウのクラスでキーの判定を差し替える
     - 画像レーンは同じ会議を3つの形で撮る。畳んだ形 `screen-lane`、「+2枚」を開いた形 `screen-lane-expanded`、レーンを広げた形 `screen-lane-wide`
@@ -171,7 +173,7 @@ KIKIGAKI_DEBUG_DIARIZATION=on KIKIGAKI_DEBUG_REPLAY_REALTIME=1 \
             - シートの背景は透けるので、変換の前に書き起こしウィンドウの背景色 `#F5EAD9` へ重ねる。透けたままだと、サイトで拡大したときに暗い背景へ黒い文字が乗る
         - `speaker-filter`: 森で絞り込んだ書き起こしウィンドウ
         - `next-meeting`: 次の会議の予約が1件ある開始シート
-    - 切り出し: 開始シートは四辺を32px切る。`earphones.webp` はその上端から524px。フッターは幅479ptで撮り、左12px・上2pxから934×100px。`next-meeting` は左32px・上28pxから760×228px。`screen-lane` とメニュー、AIエージェントとのやりとり、`dictionary-register` と `speaker-filter` は切らない
+    - 切り出し: 開始シートは四辺を32px切る。`earphones.webp` はその上端から486px。フッターは幅479ptで撮り、左12px・上2pxから934×100px。`next-meeting` は左32px・上28pxから760×228px。`screen-lane` とメニュー、AIエージェントとのやりとり、`dictionary-register` と `speaker-filter` は切らない
         - `screen-lane-expanded`: 上350pxから1318×1082px。森の発言から、開いたトレイの次の画像まで
         - `screen-lane-wide`: 上端から2080×1178px。「+2枚」のトレイまでで、下の「最新の発言へ」を写さない
         - `teaser-replacements`: `ai-replacements` の上130pxから1200×860px。サイトのトップで使う

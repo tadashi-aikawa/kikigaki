@@ -61,6 +61,7 @@ KIKIGAKI(聞書)は、会議の発話をマイクから聴いて話者付きで�
   - `AppleTranscriber.swift` / `SpeakerDiarizer.swift`: エンジンのラッパー
   - `StartSheet.swift`: 録音開始シート。会議ごとの話者判別・画面の記録・議事録・自動送信を `session.start` の前に決める
   - `ScreenRecorder.swift` / `WebPEncoder.swift`: 画面の記録の撮影・保存・公開。ScreenCaptureKitのストリーム、録音中の対象の差し替え、「いま撮る」、libwebpでの符号化
+  - `ScreenPreview.swift`: 開始シートの「画面」に並べる、各ディスプレイの粗い画像の撮影と描画。仕様は [録音開始シート](docs/start-sheet.md) の「ディスプレイのプレビュー」
   - `ScreenTargetButton.swift`: ヘッダーの画面の記録の操作の描画
   - `ScreenIndicatorOverlay.swift`: 撮っているディスプレイの上のバッジと知らせのパネル
   - `AIAlertPanel.swift`: AIのアラートを最前面に出すパネルと、「あとで」で畳んだバッジ

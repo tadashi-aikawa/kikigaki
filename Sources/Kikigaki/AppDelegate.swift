@@ -496,6 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     .flatMap(SystemAudioMode.init(rawValue:)) ?? .automatic,
                                screenDisplays: ScreenDisplay.connected(),
                                screenDisplayName: UserDefaults.standard.string(forKey: StartSheet.screenDefaultsKey),
+                               screenPreviewLoader: ScreenPreview.isPermitted ? ScreenPreview.load : nil,
                                outputKind: SystemAudioOutput.current,
                                voiceIsolation: { MicrophoneMode.isVoiceIsolation })
         sheet.onDiarizationPreload = { [weak self] in self?.preloadModels() }

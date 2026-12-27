@@ -2,6 +2,7 @@ import AppKit
 import CoreMedia
 import KikigakiCore
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 import VideoToolbox
 
 /// 開始シートで選べるディスプレイ。番号は再起動で変わりうるので、前回の選択は名前で覚える。
@@ -11,15 +12,30 @@ struct ScreenDisplay: Equatable {
     let points: CGSize
     /// メニューバーの高さの、画面の高さに対する割合。メニューバーの無いディスプレイは0。
     let menuBarFraction: Double
+    /// ノート型のMacの内蔵ディスプレイ。開始シートの札をノートの形で描く。
+    var isLaptop = false
 
     static func connected() -> [ScreenDisplay] {
-        NSScreen.screens.compactMap { screen in
+        let laptop = isLaptopMac
+        return NSScreen.screens.compactMap { screen in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
                   screen.frame.height > 0 else { return nil }
-            return ScreenDisplay(id: CGDirectDisplayID(number.uint32Value), name: screen.localizedName, points: screen.frame.size,
-                                 menuBarFraction: max(0, screen.frame.maxY - screen.visibleFrame.maxY) / screen.frame.height)
+            let id = CGDirectDisplayID(number.uint32Value)
+            return ScreenDisplay(id: id, name: screen.localizedName, points: screen.frame.size,
+                                 menuBarFraction: max(0, screen.frame.maxY - screen.visibleFrame.maxY) / screen.frame.height,
+                                 isLaptop: laptop && CGDisplayIsBuiltin(id) != 0)
         }
     }
+
+    /// 内蔵ディスプレイはiMacにもあるので、機種で分ける。OSが知らない機種はノートとして扱わない。
+    private static let isLaptopMac: Bool = {
+        var length = 0
+        guard sysctlbyname("hw.model", nil, &length, nil, 0) == 0, length > 0 else { return false }
+        var model = [CChar](repeating: 0, count: length)
+        guard sysctlbyname("hw.model", &model, &length, nil, 0) == 0 else { return false }
+        return UTType(tag: String(cString: model), tagClass: UTTagClass(rawValue: "com.apple.device-model-code"), conformingTo: nil)?
+            .supertypes.contains { $0.identifier == "com.apple.mac.laptop" } ?? false
+    }()
 }
 
 /// 保存を決めた1枚。時刻は観測した時点で固定し、保存を決めた時刻や保存が終わった時刻を使わない。
@@ -304,11 +320,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         } catch {
+            if isCurrent(value) { await MainActor.run { ScreenPreview.hasCaptured = false } }
             // 一覧に出して許可しやすくするため、未許可なら一度だけ確認を求める。
             if isCurrent(value), !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
             reportUnavailable("「画面収録」の許可がありません", epoch: value)
             return
         }
+        await MainActor.run { ScreenPreview.hasCaptured = true }
         guard isCurrent(value) else { return }
         guard let target = content.displays.first(where: { $0.displayID == display.id }) else {
             reportStopped("ディスプレイ「\(display.name)」が見つかりません", display: display, epoch: value)

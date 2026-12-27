@@ -853,6 +853,161 @@ extension AppKitTests {
         #expect(sheet.aiDetails.alphaValue == 1 && sheet.interval.isEnabled)
     }
 
+    @Test func ディスプレイの画像を名前と並べ_届いても高さを変えない() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let displays = [
+            ScreenDisplay(id: 1, name: "EV3895", points: CGSize(width: 3840, height: 1600), menuBarFraction: 0),
+            ScreenDisplay(id: 2, name: "Built-in Retina Display", points: CGSize(width: 1800, height: 1169), menuBarFraction: 0.03, isLaptop: true),
+            ScreenDisplay(id: 3, name: "EV2780", points: CGSize(width: 1440, height: 2560), menuBarFraction: 0)]
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        var requested: [[ScreenDisplay]] = []
+        var show: (@MainActor (CGDirectDisplayID, CGImage) -> Void)?
+        let sheet = StartSheet(profiles: [], diarizationEnabled: true, exclusion: AudioExclusion(), screenDisplays: displays,
+                               screenPreviewLoader: { requested.append($0); show = $1 })
+        defer { sheet.close(); parent.orderOut(nil) }
+        #expect(requested.isEmpty)
+        sheet.present(on: parent)
+        try await Task.sleep(for: .milliseconds(300))
+        // 開いた時点で1回だけ撮る。
+        #expect(requested == [displays])
+        let frame = sheet.window.frame
+        try capture("screen-preview-loading", sheet)
+        let send = try #require(show)
+        // 2台だけ届き、残りの1台は撮れなかった。
+        send(1, try solidImage(.systemTeal)); send(2, try solidImage(.systemIndigo))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(sheet.window.frame == frame)
+        let tiles = try #require(sheet.screenRadios as? [ScreenTile])
+        #expect(tiles.map(\.display) == [nil] + displays && tiles.map(\.title) == ["撮らない"] + displays.map(\.name))
+        #expect(tiles.map { $0.preview != nil } == [false, true, true, false])
+        try capture("screen-preview", sheet)
+        // 縦横比が違っても、「撮らない」と同じ高さの1行に並び、シートの右端を越えない。絵の縁は値の左端に揃う。
+        let frames = tiles.map { $0.superview!.convert($0.alignmentRect(forFrame: $0.frame), to: nil) }
+        #expect(frames.map(\.width) == [75, 114, 83, 56])
+        #expect(frames[0].minX == 100 && Set(frames.map(\.minY)).count == 1 && Set(frames.map(\.height)) == [95])
+        #expect(frames.allSatisfy { $0.maxX <= StartSheet.width - 20 })
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $0.maxX + ScreenTile.spacing == $1.minX })
+    }
+
+    @Test func ディスプレイの札はどこをクリックしても選べ_読み上げはラジオのまま() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let displays = [
+            ScreenDisplay(id: 1, name: "EV3895", points: CGSize(width: 3840, height: 1600), menuBarFraction: 0),
+            ScreenDisplay(id: 2, name: "Built-in Retina Display", points: CGSize(width: 1800, height: 1169), menuBarFraction: 0.03)]
+        let sheet = StartSheet(profiles: [], diarizationEnabled: true, exclusion: AudioExclusion(), screenDisplays: displays,
+                               screenPreviewLoader: { _, _ in })
+        sheet.window.contentView?.layoutSubtreeIfNeeded()
+        let tiles = try #require(sheet.screenRadios as? [ScreenTile])
+        #expect(sheet.options?.screenDisplay == nil)
+        // 絵の上端から名前の下端まで、どこでもクリックを受ける。標準のラジオのセルは丸の周りしか受けない。
+        // 追跡そのものは流さない。入れ子のRunLoopが外側のメインループまで止め、集計の前にexit(0)する。詳細は `AICompactFooterTests`
+        for tile in tiles.reversed() {
+            let area = tile.alignmentRect(forFrame: tile.bounds).insetBy(dx: 1, dy: 1)
+            for (x, y) in [(area.minX, area.minY), (area.minX, area.maxY), (area.maxX, area.minY), (area.maxX, area.maxY)] {
+                let point = tile.convert(NSPoint(x: x, y: y), to: nil)
+                #expect(sheet.window.contentView?.superview?.hitTest(point) === tile)
+                let event = try mouseEvent(on: sheet.window, screenPoint: sheet.window.convertPoint(toScreen: point))
+                #expect(tile.cell?.hitTest(for: event, in: tile.bounds, of: tile).contains(.trackableArea) == true)
+            }
+            tile.performClick(nil)
+            #expect(sheet.options?.screenDisplay == tile.display)
+            #expect(tiles.filter { $0.state == .on } == [tile])
+        }
+        tiles[2].performClick(nil)
+        try capture("screen-preview-selected", sheet)
+        // 描画を差し替えても、読み上げはラジオのまま。省く前の名前と、選んでいるかを伝える。
+        #expect(tiles.allSatisfy { $0.cell?.accessibilityRole() == .radioButton })
+        #expect(tiles.map { $0.cell?.accessibilityTitle() } == ["撮らない"] + displays.map(\.name))
+        #expect(tiles.map { ($0.cell?.accessibilityValue() as? NSNumber)?.intValue } == [0, 0, 1])
+    }
+
+    @Test func ディスプレイが多くても画像と名前を1行に収める() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let displays = (1...6).map { ScreenDisplay(id: CGDirectDisplayID($0), name: "Built-in Retina Display (\($0))",
+                                                   points: CGSize(width: 1920, height: 1080), menuBarFraction: 0) }
+        let sheet = StartSheet(profiles: [], diarizationEnabled: true, exclusion: AudioExclusion(), screenDisplays: displays,
+                               screenPreviewLoader: { _, _ in })
+        sheet.window.layoutIfNeeded()
+        let frames = sheet.screenRadios.map { $0.convert($0.bounds, to: nil) }
+        #expect(frames.allSatisfy { $0.maxX <= StartSheet.width - 14 })
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $0.maxX <= $1.minX })
+        #expect(sheet.screenRadios.dropFirst().map(\.toolTip) == displays.map(\.name))
+        try capture("screen-preview-many", sheet)
+        // 下限まで縮めても収まらない台数と縦横比でも、1行を越えない。
+        let wide = (1...12).map { ScreenDisplay(id: CGDirectDisplayID($0), name: "ULTRAWIDE", points: CGSize(width: 5120, height: 1440), menuBarFraction: 0) }
+        for count in 1...wide.count {
+            let tiles = ScreenTile.tiles(for: Array(wide.prefix(count)), within: 520)
+            let width = tiles.map { $0.alignmentRect(forFrame: $0.frame).width }.reduce(0, +) + CGFloat(count) * ScreenTile.spacing
+            #expect(tiles.count == count + 1 && width <= 520)
+            #expect(Set(tiles.map(\.frame.height)).count == 1)
+        }
+    }
+
+    @Test func 閉じたら読み込みを打ち切り_撮れないときは名前だけを並べる() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let displays = [ScreenDisplay(id: 1, name: "EV3895", points: CGSize(width: 3840, height: 1600), menuBarFraction: 0)]
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        // 打ち切りの知らせは `close()` の中で同期に届く。閉じた後に待つと、シートの後始末の入れ子のRunLoopが
+        // Swift Testingの外側のメインループまで止め、未完のままexit(0)する。詳細は `AICompactFooterTests`
+        let started = LockedFlag(), cancelled = LockedFlag()
+        let sheet = StartSheet(profiles: [], diarizationEnabled: true, exclusion: AudioExclusion(), screenDisplays: displays,
+                               screenPreviewLoader: { _, _ in
+                                   await withTaskCancellationHandler {
+                                       started.set()
+                                       try? await Task.sleep(for: .seconds(30))
+                                   } onCancel: { cancelled.set() }
+                               })
+        defer { sheet.close(); parent.orderOut(nil) }
+        sheet.present(on: parent)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(started.value && !cancelled.value)
+        sheet.close()
+        #expect(cancelled.value)
+        let plain = StartSheet(profiles: [], diarizationEnabled: true, exclusion: AudioExclusion(), screenDisplays: displays)
+        #expect(!plain.screenRadios.contains { $0 is ScreenTile } && plain.screenRadios.map(\.title) == ["撮らない", "EV3895"])
+        try capture("screen-preview-none", plain)
+    }
+
+    /// 実機のディスプレイを撮る。画面収録の許可が要るので、通常のテストでは撮らない。
+    @Test func つながっているディスプレイを枠の2倍の画素で撮る() async throws {
+        guard ProcessInfo.processInfo.environment["KIKIGAKI_TEST_SCREEN_PREVIEW"] == "1" else { return }
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        try #require(ScreenPreview.isPermitted, "実行する端末に画面収録の許可が無い")
+        let displays = ScreenDisplay.connected()
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let sheet = StartSheet(profiles: [], diarizationEnabled: true, exclusion: AudioExclusion(), screenDisplays: displays,
+                               screenPreviewLoader: ScreenPreview.load)
+        defer { sheet.close(); parent.orderOut(nil) }
+        sheet.present(on: parent)
+        let tiles = try #require(sheet.screenRadios as? [ScreenTile]).dropFirst()
+        for _ in 0..<50 where tiles.contains(where: { $0.preview == nil }) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        for tile in tiles {
+            let image = try #require(tile.preview)
+            let size = ScreenPreview.size(for: try #require(tile.display))
+            #expect(image.width == Int(size.width) * 2 && image.height == Int(size.height) * 2)
+        }
+        try capture("screen-preview-real", sheet)
+    }
+
+    private final class LockedFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var raised = false
+        var value: Bool { lock.withLock { raised } }
+        func set() { lock.withLock { raised = true } }
+    }
+
+    private func solidImage(_ color: NSColor) throws -> CGImage {
+        let context = try #require(CGContext(data: nil, width: 16, height: 9, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(color.cgColor); context.fill(CGRect(x: 0, y: 0, width: 16, height: 9))
+        return try #require(context.makeImage())
+    }
+
     /// 検証用の撮影。モックとの突き合わせに使い、通常のテストでは何もしない。
     private func capture(_ name: String, _ sheet: StartSheet) throws {
         guard let directory = ProcessInfo.processInfo.environment["KIKIGAKI_START_SHEET_CAPTURE"],

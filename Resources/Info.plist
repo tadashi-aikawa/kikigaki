@@ -29,7 +29,7 @@
     <key>NSAudioCaptureUsageDescription</key>
     <string>オンライン会議の相手の声をマイクの音と合わせて文字起こしするために、Macで再生中の音を使います。</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>会議中に映している画面を記録し、書き起こしと議事録に結びつけるために画面収録を使います。</string>
+    <string>会議中に映している画面を記録し、書き起こしと議事録に結びつけるために画面収録を使います。録音を始める前に、記録するディスプレイを選ぶための画像の表示にも使います。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>会議の発話を端末内で文字起こしするために音声認識を使います。</string>
 </dict>

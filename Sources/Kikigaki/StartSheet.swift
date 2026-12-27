@@ -83,8 +83,11 @@ final class StartSheet: NSObject, NSTextViewDelegate {
         if let name { defaults.set(name, forKey: lastScreenDisplayDefaultsKey) }
     }
     private let screenDisplays: [ScreenDisplay]
-    let screenNone = NSButton(radioButtonWithTitle: "撮らない", target: nil, action: nil)
+    /// 先頭は「撮らない」で、後ろはディスプレイの並び順。画像を撮れるなら全部が `ScreenTile`、撮れなければ標準のラジオ。
     private(set) var screenRadios: [NSButton] = []
+    private var screenTiles: [ScreenTile] { screenRadios.compactMap { $0 as? ScreenTile } }
+    private let screenPreviewLoader: ScreenPreview.Loader?
+    private var screenPreviewTask: Task<Void, Never>?
     let systemAudioAutomatic = NSButton(radioButtonWithTitle: "自動(いまは取り込まない)", target: nil, action: nil)
     let systemAudioInclude = NSButton(radioButtonWithTitle: "取り込む", target: nil, action: nil)
     let systemAudioExclude = NSButton(radioButtonWithTitle: "取り込まない", target: nil, action: nil)
@@ -132,6 +135,7 @@ final class StartSheet: NSObject, NSTextViewDelegate {
          systemAudioMode: SystemAudioMode = .automatic,
          screenDisplays: [ScreenDisplay] = [],
          screenDisplayName: String? = nil,
+         screenPreviewLoader: ScreenPreview.Loader? = nil,
          outputKind: @escaping () -> AudioOutputKind = { .unknown },
          voiceIsolation: @escaping () -> Bool = { false },
          microphoneName: @escaping () -> String = { MicrophoneDevice.currentName }) {
@@ -146,6 +150,7 @@ final class StartSheet: NSObject, NSTextViewDelegate {
         self.voiceIsolation = voiceIsolation
         self.microphoneName = microphoneName
         self.screenDisplays = screenDisplays
+        self.screenPreviewLoader = screenPreviewLoader
         window = StartSheetWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 400),
                                   styleMask: [.titled], backing: .buffered, defer: false)
         super.init()
@@ -204,13 +209,16 @@ final class StartSheet: NSObject, NSTextViewDelegate {
             add(separator(), to: rows)
             // 画面の記録。既定は撮らない。前回選んだディスプレイがつながっていれば、それを選んでおく。
             // 音の行の並びを分けないよう、システム音声とマイクの後に置く。
-            screenRadios = [screenNone] + screenDisplays.map { NSButton(radioButtonWithTitle: $0.name, target: nil, action: nil) }
+            screenRadios = buildScreenRadios()
             for radio in screenRadios { radio.target = self; radio.action = #selector(screenChanged(_:)) }
             let remembered = screenDisplays.firstIndex { $0.name == screenDisplayName }
             screenRadios[remembered.map { $0 + 1 } ?? 0].state = .on
             let screenChoices = NSStackView(views: screenRadios)
-            screenChoices.orientation = .horizontal; screenChoices.spacing = 14
-            add(row("画面", screenChoices), to: rows)
+            screenChoices.orientation = .horizontal; screenChoices.spacing = screenTiles.isEmpty ? 14 : ScreenTile.spacing
+            let screenRow = row("画面", screenChoices)
+            // 画像の行が仕切り線まで伸びないよう、上下10ptを高さでも保証する。
+            screenRow.heightAnchor.constraint(greaterThanOrEqualTo: screenChoices.heightAnchor, constant: 20).isActive = true
+            add(screenRow, to: rows)
             add(separator(), to: rows)
         }
 
@@ -474,10 +482,10 @@ final class StartSheet: NSObject, NSTextViewDelegate {
     }
     private func row(_ title: String, _ value: NSView) -> NSStackView {
         let label = Washi.label(title, size: 12, weight: .semibold)
-        label.widthAnchor.constraint(equalToConstant: 68).isActive = true
+        label.widthAnchor.constraint(equalToConstant: Self.rowTitleWidth).isActive = true
         label.setContentHuggingPriority(.required, for: .horizontal)
         let stack = NSStackView(views: [label, value])
-        stack.orientation = .horizontal; stack.alignment = .top; stack.spacing = 12
+        stack.orientation = .horizontal; stack.alignment = .top; stack.spacing = Self.rowSpacing
         stack.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
         value.setContentHuggingPriority(.defaultLow, for: .horizontal)
         // 値の側は見出しの右から右端まで使う。パスや依頼を縮めない。
@@ -490,6 +498,13 @@ final class StartSheet: NSObject, NSTextViewDelegate {
         stack.detachesHiddenViews = detachesHiddenViews
         for view in views { add(view, to: stack) }
         return stack
+    }
+    /// 「撮らない」とディスプレイの選択肢。画像を撮れるなら札、撮れなければ標準のラジオ。
+    private func buildScreenRadios() -> [NSButton] {
+        guard screenPreviewLoader != nil, !screenDisplays.isEmpty else {
+            return (["撮らない"] + screenDisplays.map(\.name)).map { NSButton(radioButtonWithTitle: $0, target: nil, action: nil) }
+        }
+        return ScreenTile.tiles(for: screenDisplays, within: Self.valueWidth)
     }
     private func separator() -> NSView {
         let line = NSView()
@@ -875,6 +890,10 @@ final class StartSheet: NSObject, NSTextViewDelegate {
     }
     /// シートの幅。既定のウィンドウ(600pt)より広いが、議事録の絶対パスを縮めずに読めることを優先する。
     static let width: CGFloat = 640
+    private static let rowTitleWidth: CGFloat = 68
+    private static let rowSpacing: CGFloat = 12
+    /// 行の値に使える幅。左右の余白20ptずつと見出しを除く。
+    private static let valueWidth = width - 40 - rowTitleWidth - rowSpacing
     static let screenMargin: CGFloat = 20
 
     func present(on parent: NSWindow) {
@@ -892,12 +911,22 @@ final class StartSheet: NSObject, NSTextViewDelegate {
                 }
             }
         }
+        // 画像を待たずに開く。枠の大きさは先に決めてあるので、届いてもシートの高さは変わらない。
+        if let screenPreviewLoader, !screenTiles.isEmpty {
+            let displays = screenDisplays
+            screenPreviewTask = Task { [weak self] in
+                await screenPreviewLoader(displays) { id, image in
+                    self?.screenTiles.first { $0.display?.id == id }?.preview = image
+                }
+            }
+        }
         parent.beginSheet(window)
         (window as? AIQuestionWindow)?.monitorOutsideClicks()
         window.makeFirstResponder(nextMeetings.isEmpty ? nil : startButton)
     }
     func close() {
         outputTimer?.invalidate(); outputTimer = nil
+        screenPreviewTask?.cancel(); screenPreviewTask = nil
         // 親を閉じる経路でも、ファイル選択パネルを残さない。
         if let panel = window.attachedSheet { window.endSheet(panel, returnCode: .cancel); panel.orderOut(nil) }
         if let parent = window.sheetParent { parent.endSheet(window) }
